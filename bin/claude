@@ -14,9 +14,10 @@ my $ME = 'claude';
 # re-pin the claude symlink to the newest known-good version available on disk.
 # Only add a version here when a regression actually bites us; remove it once
 # we're past it (or once we've cleaned the binary off disk).
-#   2.1.120 -- crashes with `UKH is not a function` when resuming a session
-#              via `claude -c` (and likely other resume paths)
-my @BAD_VERSIONS = ('2.1.120');
+#   (none currently blocklisted; 2.1.120 lived here for its `UKH is not a
+#    function` resume crash, removed once we were well past it and the binary
+#    was off disk)
+my @BAD_VERSIONS = ();
 
 # find `claude`
 my $CLAUDE_PATH;
