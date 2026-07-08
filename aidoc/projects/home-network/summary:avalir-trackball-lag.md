@@ -3,13 +3,12 @@
 **Status: diagnosis confirmed at the layer level; root cause (which interferer)
 not yet identified; no fix verified. Monitor deployed 2026-06-11 and PROVEN --
 caught its first full episode 2026-06-17 (see "Episode: 2026-06-17" below).
-Bluetooth and Avalir's own WiFi are both now exonerated. The Haven-mouse test is
-now running long-term as a permanent physical-separation test (M570 moved to the
-den, 3-4 rooms from Haven, 2026-06-17) but carries a LOW prior -- it coexisted
-with months of no-jumping before the ~6/10 onset (see "Next steps" #2). Leading
-open hypotheses: an external 2.4GHz emitter, or the Avalir link hardware degrading.
-First readout 2026-06-18 was clean but inconclusive (base rate too low); re-check
-~2026-07-02.**
+Bluetooth, Avalir's own WiFi, and (as of 2026-07-07) Haven's M570 trackball are
+all now exonerated. The permanent physical-separation test (M570 moved to the
+den, 3-4 rooms from Haven, 2026-06-17) returned its verdict 2026-07-07: a full
+signature-confirmed JUMP cluster fired 2026-06-23 with the M570 gone, so the jumps
+recur without it (see "Next steps" #2). The two remaining open hypotheses: an
+external 2.4GHz emitter, or the Avalir link hardware degrading intermittently.**
 
 ## Symptom
 
@@ -150,8 +149,8 @@ corroboration of an early-June intensification, not proof.
 1. ~~**Read `trackball-mon.log` after the next episode.**~~ DONE 2026-06-17 (above);
    signature confirmed, default thresholds (gap=0.3s / jump=150) caught it cleanly,
    no tuning needed yet.
-2. **Haven-mouse test -- ONGOING, upgraded to permanent physical separation
-   (2026-06-18).** First readout (2026-06-18, ~27h after the M570 went off
+2. **Haven-mouse test -- COMPLETE 2026-07-07: M570 EXONERATED.** First readout
+   (2026-06-18, ~27h after the M570 went off
    2026-06-17 ~15:30): zero JUMP episodes, monitor confirmed alive throughout --
    but INCONCLUSIVE, because the baseline is only ~1 episode per ~6 days (the
    monitor ran Jun 11->17 with nothing before the first cluster), so one clean day
@@ -168,10 +167,15 @@ corroboration of an early-June intensification, not proof.
    office *well before* the ~6/10 onset, so its presence demonstrably coexisted
    with months of no-jumping -- it survives as a suspect only in the weak
    "long-tolerated emitter turns harmful once the link goes marginal" form.
-   Re-check after a multi-day clean stretch (dated 2026-07-02 TODO); the read is
-   just `~/local/log/trackball-mon.log` JUMP lines after 2026-06-17 15:30, plus a
-   `pgrep -af trackball-mon` liveness check. Log of the (now finished) reminder:
-   `~/local/log/trackball-test-reminder.log`.
+   **Verdict (2026-07-07 re-check):** trackball-mon (validly alive -- its open FD
+   is on the live `/dev/input/event6` MX Ergo node, process blocked in
+   `evdev_read`, so log silence = no jumps, not a wedge) logged a full
+   signature-confirmed JUMP cluster on **2026-06-23** (13:02:12, 13:02:18,
+   13:46:19; `LINK offline` coincident at 13:02) -- ~6 days after the M570 moved to
+   the den -- then ~14 clean days. Jumps recur without the M570, so it is
+   EXONERATED (the low prior held). Root cause narrows to the two remaining
+   hypotheses (external RF / Avalir link-hardware degrading). Log of the (now
+   finished) bedtime reminder: `~/local/log/trackball-test-reminder.log`.
 3. ~~**Bluetooth-disabled experiment.**~~ RESOLVED 2026-06-17: lag recurred with BT
    off, so BT is exonerated; `sudo rfkill unblock bluetooth` run, README updated.
 4. **Characterize the 2.4GHz neighborhood** (optional; WiFi radio is off, would

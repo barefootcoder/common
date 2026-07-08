@@ -82,7 +82,7 @@ skill scans this file on load and surfaces due/pending items.
   partitions in the firmware-update item above -- freeing one does not help the
   other. _(added 2026-06-28 during the QNAP/Nakama email scan)_
 
-- **2026-07-05** — Run the weekly QNAP/Nakama mail review: `qnap-mail-check` (on
+- **2026-07-14** — Run the weekly QNAP/Nakama mail review: `qnap-mail-check` (on
   Haven, or from any box -- it re-execs to Haven). Triage anything it surfaces
   (security advisories, device Critical/storage/network/power alerts); the routine
   IHM + marketing noise is auto-suppressed. **RECURRING -- re-arm on completion:**
@@ -93,7 +93,8 @@ skill scans this file on load and surfaces due/pending items.
   Nakama stays non-internet-exposed (confirmed not exposed 2026-06-28); TIGHTEN it
   once intentional exposure is turned on (the pre-auth QTS CVEs start mattering in
   real time then). If this ever gets wired to cron, retire this recurring item.
-  _(added 2026-06-28 during the QNAP/Nakama email scan)_
+  _(added 2026-06-28 during the QNAP/Nakama email scan; re-armed 2026-07-07 after
+  the 2026-07-05 run completed)_
 
 - **anytime** — Confirm the "Reset Window Manager" panel launcher actually runs
   the new `/usr/local/sbin/fix-wm` rather than the cached old `marco --replace`.
@@ -218,8 +219,12 @@ skill scans this file on load and surfaces due/pending items.
   prior):** the user was bringing the M570 into the office WELL BEFORE the ~6/10
   jump onset, so its mere presence demonstrably coexisted with months of
   no-jumping -- it can only be the cause in the weak "long-tolerated emitter turns
-  harmful once the link goes marginal" form. Re-check the log after a multi-day
-  clean stretch (see the dated 2026-07-02 item below).
+  harmful once the link goes marginal" form. **RESOLVED 2026-07-07 -- M570
+  EXONERATED:** the permanent-separation re-check (was the dated 2026-07-02 item,
+  now in Done) caught a full signature-confirmed JUMP cluster on 2026-06-23 with
+  the M570 in the den ~6 days, so the jumps recur without it. The Haven-mouse
+  hypothesis is DEAD; the two live hypotheses are now (1) external RF interference
+  and (2) Avalir's own Unifying link-hardware degrading -- pursue via fallback (e).
   (c) **Bluetooth EXONERATED + RE-ENABLED 2026-06-17** -- the
   lag recurred with BT soft-blocked, so BT is cleared; `sudo rfkill unblock
   bluetooth` run, README "Deliberately disabled" BT entry removed. (d) if it
@@ -230,22 +235,35 @@ skill scans this file on load and surfaces due/pending items.
   or MX Ergo on Bluetooth via Easy-Switch as an A/B. _(added 2026-06-11 during the
   trackball-lag investigation; updated 2026-06-17 after the first monitor capture)_
 
-- **2026-07-02** — Re-check the Haven-mouse-OFF trackball test, now a permanent
-  physical-separation test (Haven's M570 has lived in the den, 3-4 rooms away,
-  since 2026-06-17). Must run ON Avalir -- `~/local/log/trackball-mon.log` is
-  host-local, not synced, so this can't be a cloud agent. The 2026-06-18 first
-  readout was clean but INCONCLUSIVE: baseline is only ~1 episode per ~6 days, so
-  one clean day proves nothing (see Done). By 2026-07-02 the M570 will have been
-  gone ~2 weeks = ~2 baseline intervals -- the first window big enough to mean
-  something. Scan the log for JUMP lines after 2026-06-17 15:30, and confirm
-  `trackball-mon` is still alive (`pgrep -af trackball-mon`; it's a perl script, so
-  bare `pgrep trackball-mon` matches nothing). Verdict: **a multi-day clean stretch
-  with the M570 in the den** = Haven's trackball implicated despite the timeline
-  confound (then pursue per the main trackball item's fallback fixes (e)); **JUMPs
-  still occurring** = M570 cleared, refocus on external RF / Avalir link-hardware
-  degradation (the two leading hypotheses). No reminder to re-arm -- the M570 no
-  longer travels with Haven. _(added 2026-06-18 during the trackball test readout,
-  supersedes the spent 2026-06-18 readout item)_
+- **anytime** — Run the next trackball discriminator A/B to split the two
+  remaining hypotheses (external 2.4GHz RF emitter vs Avalir's own Unifying
+  link-hardware degrading), now that Haven's M570 is exonerated (2026-07-07, see
+  Done). Run exactly ONE change at a time, on Avalir, with `trackball-mon`
+  free-running. **Pick the test:** (1) **spare Unifying receiver swap** -- the
+  cleanest single-variable test: re-pair the MX Ergo to a *different* Unifying
+  dongle via solaar (jumps stop => original dongle was degrading, a cheap fix;
+  jumps continue => dongle cleared, points at external RF or the mouse's own
+  radio). Gated on the user assessing whether a spare receiver is feasible (didn't
+  want to cannibalize an in-use one). (2) **Bluetooth A/B via Easy-Switch** -- the
+  zero-cost fallback if no spare, and it doubles as a candidate permanent fix: flip
+  the MX Ergo to its BT channel (swaps both receiver AND protocol, same
+  band/mouse/desk). Clean on BT => Unifying dongle/protocol implicated OR BT's
+  freq-hopping dodges an external emitter (either way a working daily-driver);
+  jumps persist on BT => the fault follows the mouse across radio stacks, strongly
+  favoring external RF and clearing the dongle. **Prefer (1) if the spare is
+  feasible; else (2).** **Critical: base rate is ~1 episode per ~6 days, so each
+  test needs a MULTI-WEEK window** -- a clean few days proves nothing (that is what
+  made the 2026-06-18 readout inconclusive). So this item is just "decide + make
+  the change"; **when the test STARTS, record the start date here and ADD a dated
+  readout item ~14 days out** (scan `~/local/log/trackball-mon.log` for JUMP lines
+  after the start, plus a `pgrep -af trackball-mon` liveness check). Monitor caveat
+  for the BT route: on Bluetooth the MX Ergo likely drops out of solaar (so the
+  `LINK offline` annotation won't fire), but the evdev JUMP detection -- the actual
+  signal -- still works; right after switching, confirm `trackball-mon` still
+  resolves the device node under its BT name (`find_event_node` matches /MX Ergo/).
+  See the main trackball item's fallback (e) and `summary:avalir-trackball-lag.md`
+  "Next steps" #5. _(added 2026-07-07 during the x-aidoc-project load, after the
+  M570-exoneration verdict)_
 
 - **anytime** — Haven charging discipline (June 10 crash mitigations, behavior +
   config, no code). The June 10 crash needed three legs stacked; the two easiest
@@ -429,6 +447,38 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-05-27 during vim control-key-map investigation)_
 
 ## Done
+
+- ~~2026-07-07~~ — Weekly QNAP/Nakama mail review (was the dated 2026-07-05 item;
+  ran 2 days late). **DONE.** Ran `qnap-mail-check` authoritatively from Avalir
+  (re-exec'd to Haven, last-check pointer advanced to 2026-07-07T21:46). 21
+  messages since the 2026-06-28 last-check: one **[CRITICAL] device "Critical Log
+  Alert"** dated 2026-07-02 -- "[App Center] Updates are temporarily unavailable.
+  Please try again later" (transient QNAP-side App Center hiccup, not a device
+  fault; App Center updates were flowing as of 2026-06-26 per the firmware item
+  above, so likely a temporary outage -- recheck next cycle). The other 20 were
+  routine noise (18 IHM disk-health scans, 2 QNAP marketing), auto-suppressed.
+  Re-armed for 2026-07-14 (see Outstanding). _(added 2026-06-28 during the
+  QNAP/Nakama email scan, completed 2026-07-07 during the x-aidoc-project load)_
+
+- ~~2026-07-07~~ — Re-check the Haven-mouse-OFF trackball test (was the dated
+  2026-07-02 item). **DONE; VERDICT: Haven's M570 EXONERATED -- the jumps recur
+  with it physically removed to the den.** trackball-mon confirmed VALIDLY alive
+  the whole window: pid 164896, continuous since the 2026-06-11 deploy; its open
+  FD 4 -> `/dev/input/event6`, which is the live "Logitech MX Ergo" node right now;
+  process blocked in `evdev_read`. So the long log silence is a genuine clean
+  stretch, NOT a wedge -- the monitor only writes on a JUMP / jump-triggered LINK
+  probe / device-node change, there is no heartbeat, so no news = no jumps.
+  Timeline after the M570 moved to the den ~2026-06-17 15:30: a full JUMP cluster
+  on **2026-06-23** (13:02:12, 13:02:18, 13:46:19) carrying the diagnostic
+  signature (post-gap oversized delta + `LINK offline` coincident at 13:02) --
+  ~6 days AFTER physical separation -- then ~14 clean days to 2026-07-07. Per this
+  item's own decision rule ("JUMPs still occurring = M570 cleared"), the
+  permanent-separation test returns a definitive NEGATIVE, much stronger than the
+  2026-06-18 INCONCLUSIVE 27h readout. The root-cause hunt stays open (main
+  trackball item, still Outstanding) but narrows to the two remaining hypotheses:
+  **external RF interference** or **Avalir's own Unifying link-hardware degrading**;
+  sub-item (b) updated to match. _(added 2026-06-18 during the trackball test
+  readout, completed 2026-07-07 during the x-aidoc-project load)_
 
 - ~~2026-06-29~~ — Analyze the empirical office AC adapter swap (DTK 90W swapped
   in 2026-06-15, boundary mark `2026-06-15T19:05:18-0700 office-ac`). **DONE;

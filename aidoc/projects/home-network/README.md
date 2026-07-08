@@ -497,9 +497,13 @@ If user asks about EC2 sandbox sync:
   trackball's `hidpp_battery_0` power_supply device), not a cause. Root cause
   still open and now narrowed: the user confirms NOTHING changed on Avalir's
   side ~Jun 9-10 and the Haven-trackball arrangement is long-standing, so the
-  trigger is likely external RF or intermittent link-hardware degradation. Test
-  in progress (2026-06-17): Haven's trackball powered off at its base switch for
-  a day. See `summary:avalir-trackball-lag.md` and TODO.md.
+  trigger is likely external RF or intermittent link-hardware degradation.
+  **Haven-mouse test COMPLETE 2026-07-07: M570 EXONERATED** -- with Haven's M570
+  permanently moved to the den (3-4 rooms away) since 2026-06-17, trackball-mon
+  still caught a full signature-confirmed JUMP cluster on 2026-06-23, so the jumps
+  recur without it. Root cause remains open, now down to two hypotheses: external
+  RF interference or Avalir's own Unifying link-hardware degrading. See
+  `summary:avalir-trackball-lag.md` and TODO.md.
 - **Haven crashed again (June 10 2026):** Silent power-off at 14:53 PDT after
   ~6 days uptime, during video playback (vivaldi-media) over NoMachine on
   office-ac. **Three legs stacked** (remove any one and it likely doesn't crash):
