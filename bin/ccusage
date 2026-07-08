@@ -1,14 +1,30 @@
 #!/bin/bash
 #
 # Wrapper script for ccusage (Claude Code usage reporting)
-# Finds the most recent NVM-installed npx so this keeps working after Node upgrades.
+# Prefers the most recent NVM-installed npx (so it survives Node upgrades on
+# hosts where Node is managed by NVM, e.g. the quin), and otherwise falls back
+# to whatever npx is on PATH (system Node installs, e.g. Avalir/Haven).
 #
 
 npx=$( ls -t /opt/nvm/versions/node/*/bin/npx 2>/dev/null | head -1 ||: )
+if [[ $npx ]]
+then
+    # npx is a symlink to npx-cli.js, whose shebang is `#!/usr/bin/env node' -- so
+    # it runs whatever `node' is first on PATH, not the NVM node we just found.  On
+    # the `quin` that's the system `/usr/bin/node` (v12), too old for modern npm's
+    # `require("node:path")' (fails with "Cannot find module 'node:path'").  Put the
+    # chosen node's own bindir first so npx runs under the matching node.
+    export PATH="$( dirname "$npx" ):$PATH"
+else
+    # No NVM layout (system Node install): use whatever npx is on PATH, which
+    # already runs under its own matching node, so no PATH surgery is needed.
+    npx=$( command -v npx ||: )
+fi
+
 if [[ ! $npx ]]
 then
-    echo "error: cannot find npx in /opt/nvm/versions/node/*/bin/" >&2
+    echo "error: cannot find npx (looked under /opt/nvm/versions/node/*/bin/ and on PATH)" >&2
     exit 1
 fi
 
-exec $npx ccusage "$@"
+exec "$npx" ccusage "$@"

@@ -5,6 +5,22 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime** — Fix the quin npm global prefix in provisioning so `npx`/`ccusage`
+  work on a freshly built quin. Two independent gaps hit 2026-07-07 running
+  `ccusage blocks` on quin-i-05db6a89fd70b2354: (1) the `bin/ccusage` wrapper
+  picked NVM's npx but it ran under the system `/usr/bin/node` (v12) via
+  `#!/usr/bin/env node`, too old for npm@10's `require("node:path")` -> `Cannot
+  find module 'node:path'`. FIXED in `bin/ccusage` (prepends the chosen node's
+  bindir to PATH; syncs everywhere). (2) `~/.npmrc` sets `prefix=/var/npm` but
+  provisioning leaves `/var/npm` EMPTY, so npm ENOENTs on `/var/npm/lib`. Worked
+  around by hand on this quin (`mkdir -p /var/npm/lib/node_modules /var/npm/bin`),
+  but that is lost on a quin rebuild. Durable fix belongs in the cheops quin
+  provisioning (`$CHEOPSROOT/launch-ec2/control-instance/build`, WORK repo, not
+  common): create the `/var/npm/lib/node_modules` + `/var/npm/bin` substructure
+  when it sets the `/var/npm` prefix (or drop the custom prefix and use the
+  default `$HOME`-based one). _(added 2026-07-07 during the quin ccusage
+  node:path/prefix fix)_
+
 - **anytime** — Bake `fsckfix=y` into the cheops dev-sandbox provisioning so
   rebuilt sandboxes inherit the boot-time auto-repair (it was applied by hand to
   the current live VM on 2026-06-29, but `vagrant destroy && up` would lose it).
