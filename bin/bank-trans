@@ -114,6 +114,7 @@ my %DESCRIPTIONS =
 							qr/Ralphs/i,
 							qr/Albertsons/i,
 							qr/Vons/i,
+							qr/Aldi/i,
 							qr/Costco Whse/i,
 							qr/Costco[. ]com/i,
 							qr/Costco by Insta(cart)?/i,
@@ -210,7 +211,6 @@ my %DESCRIPTIONS =
 							qr/\bKFC\b/i,
 							qr/Popeye'?s/i,
 							qr/Wendy'?s/i,
-							qr/SMART MANAGEMENT & CO/i,
 							qr/Wienerschnitzel/i,
 							qr/Freddy'?s/i,
 							qr/5Guys/i,
@@ -221,6 +221,7 @@ my %DESCRIPTIONS =
 							qr/Snapper Jack[' ]s/i,
 							qr/Tacos 805/i,
 							qr/El ?Pollo ?Loco/i,
+							qr/Panera/i,
 							qr/Fatte'?s Pizza/i,
 							qr/Burger Express/i,
 							qr/Ameci/i,
@@ -228,23 +229,22 @@ my %DESCRIPTIONS =
 							qr/Little Caesars/i,
 							qr/Panda Express/i,
 							qr/Tios Cafe/i,
-							qr/Great Steak( Hoagie)?/i,
 							qr/\bThe Hat\b/i,
 							qr/^Habit\b/i,
-							qr/Golden Tiger/i,
 							qr/Indian Haweli?/i,
 							qr/FunBurger/i,
 							qr/Baja Fresh/i,
+							qr/Raising Canes/i,
+							qr/Wingstop/i,
+							qr/Chipotle/i,
 							qr/118 Cafe/i,
-							qr/The Dugout/i,
 							qr/Bao Su a/i,
 							qr/Szechuwan Garden/i,
-							qr/Guido['`]s Pizza/i,
 							qr/East Coast Pizza/i,
 							qr/Red's BBQ/i,
+							qr/Red'?s Barbecue/i,
 							qr/Michael Ds/i,
 							qr/\bBeto.?s\b/i,
-							qr/Old Susana/i,
 							qr/Olivios Trattoria/i,
 							qr/Viva la Pasta/i,
 							qr/Yolandas/i,
@@ -254,15 +254,11 @@ my %DESCRIPTIONS =
 							qr/Sharky's/i,
 							qr/Greek House/i,
 							qr/Thai House/i,
-							qr/Bollywood Indian/i,
-							qr/Fire Island Grill/i,
 							qr/Red Robin/i,
-							qr/Red'?s Barbecue/i,
 							qr/Eggs N Things/i,
+							qr/Wood Ranch/i,
 							qr/Hook Burger/i,
-							qr/Panera/i,
 							qr/Corner Bakery/i,
-							qr/Chipotle/i,
 							qr/Lucky'?s Dog House/i,
 							qr/Starbucks/i,
 							qr/Baskin/i,
@@ -274,8 +270,6 @@ my %DESCRIPTIONS =
 							qr/Dairy Queen/i,
 							qr/Coldstone( Creamery)?/i,
 							qr/Yogurtland/i,
-							qr/Raising Canes/i,
-							qr/Wingstop/i,
 						],
 	Personal		=>	[
 							qr/PlayStation Net(work)?/i,
@@ -355,6 +349,7 @@ my %DESCRIPTIONS =
 							qr/Mojgan Makhsoosi?/i,
 							qr/Scott Lindsay Johnson/i,
 							qr/HELLOWISP.COM/i,
+							qr/Carbon Health/i,
 						],
 	
 );
@@ -594,6 +589,12 @@ foreach (@transactions)
 		when ( /^DRIVETHRU\b.*[GC]A/ )
 		{
 			$what = 'DriveThruRPG';
+			$category = "Personal";
+			$who = 'Buddy';
+		}
+		when ( /^BEACON\.TV/ )
+		{
+			$what = 'Beacon (CR channel)';
 			$category = "Personal";
 			$who = 'Buddy';
 		}
