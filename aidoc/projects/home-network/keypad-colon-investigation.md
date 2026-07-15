@@ -13,14 +13,26 @@ context.
 
 The Haven watcher is a detached process — it **dies on every Haven crash/reboot**
 (the box otherwise stays up indefinitely). The log file survives; the process does
-not. **Avalir's watcher is independent** and is unaffected by a Haven crash. To
-resume the Haven hunt:
+not. **Avalir's watcher is independent** and is unaffected by a Haven crash.
+
+**As of 2026-07-15 `termstart` auto-restarts it** via a pidfile guard (keymap-mon
+now writes `~/.keymap-mon.pid`; the block mirrors viv-mon / bulk-charge-mon), so
+after a normal crash-reboot the watcher should come back on its own. Confirm with
+`pgrep -a keymap-mon`. The manual steps below remain as a fallback (and for a
+mid-session restart with no reboot):
 
 ```bash
 # 1. See anything it caught before the crash (esp. the last CHANGE line):
 cat /var/tmp/keymap-mon.log
 
-# 2. Restart it (must run with access to :0):
+# 2. If kc91 is ALREADY wiped, heal it first -- a bare watcher restart won't:
+#    on startup keymap-mon takes the current (broken) mapping as its baseline
+#    and only self-heals the NEXT transition.  (The boot path is fine: termstart
+#    -common runs `xmodmap ~/.Xmodmap` at session start, so a fresh boot comes up
+#    healthy before the guard starts the watcher.)
+DISPLAY=:0 xmodmap ~/.Xmodmap
+
+# 3. Restart it (must run with access to :0):
 DISPLAY=:0 setsid ~/local/bin/keymap-mon </dev/null >/dev/null 2>&1 &
 ```
 
@@ -237,6 +249,20 @@ XKB-rules-level mapping lives in those rules.
   reapplied one second later at 15:22:56, and the user reports normal ECOXGEAR
   use since with no noticeable colon breakage. Does not address the NumLock
   fragility -- that still needs the TWO_LEVEL fix.
+- **termstart auto-restart of the watcher (2026-07-15, Haven)**: the self-heal
+  above only protects while `keymap-mon` is *running* -- but the Haven watcher
+  dies on every crash and was NOT among the processes `termstart` guard-restarts
+  (viv-mon, bulk-charge-mon). So after the **2026-06-15 16:18 crash** the watcher
+  stayed dead for **29 days**; a wipe landed unheald and kc91 sat at default
+  (colon broken) until the user noticed. Fix: `keymap-mon` now writes
+  `~/.keymap-mon.pid`, and `termstart` has a matching `kill -0` pidfile-guard
+  block (grouped with viv-mon / bulk-charge-mon) that relaunches it after a
+  crash-reboot. This is what makes the self-heal actually durable on Haven --
+  the fix was fully *installed* before, it just wasn't *running*. (Restored kc91
+  live and restarted the watcher the same day.) **Avalir has the same latent gap**
+  -- its keymap-mon writes no pidfile and its termstart has no guard -- but it has
+  never bitten because Avalir effectively never crashes (watcher up continuously
+  since 2026-06-01). Parity fix tracked in TODO.md.
 
 ## The watchers
 

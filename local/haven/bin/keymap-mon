@@ -41,6 +41,12 @@ snapshot()
 	xdotool getactivewindow getwindowname 2>/dev/null | sed 's/^/    /'
 }
 
+# Drop a pidfile so `termstart` can guard-restart us after a Haven crash (same
+# pattern as `viv-mon` / `bulk-charge-mon`).  Without this the watcher stays dead
+# after a crash-reboot and the keypad-colon mapping quietly breaks--exactly
+# what happened across the 2026-06-15 crash.
+echo $$ > "$HOME/.keymap-mon.pid"
+
 prev_kc="$(get-kc 91)"
 prev_nl="$(get-numlock)"
 echo "$(date '+%F %T') START kc91=[$prev_kc] numlock=[$prev_nl] interval=${interval}s pid=$$" >> "$log"

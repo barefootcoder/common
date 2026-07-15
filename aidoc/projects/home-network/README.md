@@ -245,8 +245,13 @@ script's bare name.
 
 **If Haven just crashed, do these first:**
 
-1. **keymap-mon**: the watcher died -- restart it per the instructions at the
-   top of [keypad-colon-investigation.md](keypad-colon-investigation.md).
+1. **keymap-mon**: as of 2026-07-15 termstart auto-restarts it via pidfile check
+   (same as viv-mon/bulk-charge-mon), so it should come back on its own. Confirm:
+   `pgrep -a keymap-mon`. If it's missing, or if the keypad colon is broken (kc91
+   wiped), see the instructions at the top of
+   [keypad-colon-investigation.md](keypad-colon-investigation.md) -- note a bare
+   restart won't heal an already-wiped kc91, so `DISPLAY=:0 xmodmap ~/.Xmodmap`
+   first.
 2. **viv-mon**: termstart auto-restarts it via pidfile check on every session
    start. Confirm it's running: `pgrep -a viv-mon`. The log is at `~/viv-mon.log`
    (NOT `~/local/log/`); previous log at `~/viv-mon.log.prev` (rotated at 50 MB).

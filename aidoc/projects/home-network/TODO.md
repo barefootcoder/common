@@ -5,6 +5,16 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime** — Give Avalir the same keymap-mon crash-restart parity Haven got
+  on 2026-07-15. Haven's `keymap-mon` now writes `~/.keymap-mon.pid` and Haven's
+  `termstart` guard-restarts it after a crash; Avalir's `keymap-mon`
+  (`local/avalir/bin/keymap-mon`) writes no pidfile and its termstart has no
+  guard block. Latent, not urgent: Avalir effectively never crashes, so its
+  watcher has run continuously since 2026-06-01 and the gap has never bitten --
+  but if Avalir ever does crash, the keypad colon will silently break there the
+  same way it did on Haven. Fix = mirror the two Haven edits onto Avalir's copies.
+  _(added 2026-07-15 during the Haven keypad-colon watcher-restart fix)_
+
 - **anytime** — Fix the quin npm global prefix in provisioning so `npx`/`ccusage`
   work on a freshly built quin. Two independent gaps hit 2026-07-07 running
   `ccusage blocks` on quin-i-05db6a89fd70b2354: (1) the `bin/ccusage` wrapper

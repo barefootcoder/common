@@ -47,6 +47,17 @@ then
 	nohup ~/local/bin/bulk-charge-mon >/dev/null 2>&1 &
 fi
 
+# Keypad-colon self-heal watcher: reapplies `~/.Xmodmap` within ~5s whenever a
+# keymap recompile (ECOXGEAR AVRCP hotplug, or the still-unidentified silent
+# mechanism) wipes kc91's colon mapping.  Dies on every Haven crash like the
+# others, so restart it here via the same pidfile guard--without this it
+# stayed dead across the 2026-06-15 crash-reboot and the colon silently broke.
+# See aidoc/projects/home-network/keypad-colon-investigation.md
+if ! kill -0 "$(cat ~/.keymap-mon.pid 2>/dev/null)" 2>/dev/null
+then
+	nohup ~/local/bin/keymap-mon >/dev/null 2>&1 &
+fi
+
 # Prefer deep S3 over default s2idle: much lower drain in suspend, and less
 # trigger-happy on stray interrupts.  Critical given the 40%-health battery.
 echo deep | sudo tee /sys/power/mem_sleep >/dev/null
