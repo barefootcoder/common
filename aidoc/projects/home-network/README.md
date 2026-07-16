@@ -286,6 +286,7 @@ script's bare name.
 ### Sync Maintenance
 - **[syncthing-troubleshooting.md](syncthing-troubleshooting.md)**: Symptom→fix guide for the Syncthing cluster (out-of-sync states, inotify-drop case studies, connectivity, `synudge` helper).
 - **[quin-syncthing-downgrade.md](quin-syncthing-downgrade.md)**: Standalone agent-runnable brief for rolling quin back from Syncthing v2.1.0 to v1.30.0 and disabling auto-upgrade. Hand this to a quin-side session when it's time to realign the cluster.
+- **Recovering a clobbered/old version of ANY synced file**: Zadash is the cluster's version-history node -- it keeps every `export-*` share under `/srv/sync_hist/<share>/` with Syncthing file-versioning, so old copies survive on Zadash after a bad version propagates everywhere else. Procedure (path layout, timestamp semantics, read-only caveats) in the "Recovering a Previous Version of a Synced File" section of [syncthing-troubleshooting.md](syncthing-troubleshooting.md).
 
 ### Machine Setup / Provisioning
 - **`~/common/setup/`**: step-by-step instruction files (notes, not scripts) for

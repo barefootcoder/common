@@ -52,6 +52,43 @@ curl -s http://127.0.0.1:8384/rest/db/status?folder=workproj-ce | python3 -m jso
 > If quin ever shows `v2.x` again, the REST API on quin will require an
 > `X-API-Key` header — v1.x doesn't.
 
+## Recovering a Previous Version of a Synced File
+
+**Zadash is the cluster's version-history node.** It holds a full copy of every
+`export-*` share under `/srv/sync_hist/<share>/` (e.g. `export-work` ->
+`/srv/sync_hist/work`, `export-proj` -> `/srv/sync_hist/proj`; likewise
+`personal`, `camera`, `music`, `rpg`) with Syncthing file-versioning turned on.
+So when any synced file is clobbered, truncated, or hand-corrupted and the bad
+version has already propagated everywhere else, Zadash still has the older
+copies. This is independent of any app-level `.bak`/archive or editor swap file.
+
+**Where the old copies live** -- under the share's `.stversions/`, mirroring the
+file's normal relative path, with a timestamp suffix:
+
+    /srv/sync_hist/<share>/.stversions/<same/relative/path>/<name>~YYYYMMDD-HHMMSS
+
+The `~YYYYMMDD-HHMMSS` is *when that version was superseded* (archived), not when
+it was written -- so the copy you want is the newest suffix from *before* the
+damage.
+
+**Procedure (read-only; needs Zadash up):**
+1. `ssh zadash` (remote login shell is tcsh -- drive anything non-trivial with a
+   `bash -s` heredoc; see the README ssh-quoting note).
+2. Map the file to its share + relative path and list its history:
+   `ls /srv/sync_hist/<share>/.stversions/<relative/dir>/ | sort`
+3. Pick the newest timestamp before the damage; diff/extract just what you need.
+   (The `.stversions` copies are on Zadash's own disk, so this works even when
+   `/export/<share>` isn't sshfs-mounted there.)
+4. Hand the recovered bytes back. Do NOT blind-overwrite the live synced file --
+   especially if it's open in an editor on the authoring box -- extract the
+   needed lines and let the owning session apply them, or coordinate first.
+
+**Scope / caveats:** covers only the `export-*` shares Zadash carries (not
+host-local paths like `~/local` or `/var/install`); retention is bounded by the
+versioning policy, so very old / very churny history may be pruned -- check
+what's actually present. First used in anger 2026-07-14 to recover clobbered
+lines from `/export/work/timer/timer-new` (timer-app project).
+
 ## Common Sync Issues
 
 ### 1. "Out of Sync" Status with Permission Errors
