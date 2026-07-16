@@ -41,6 +41,13 @@ snapshot()
 	xdotool getactivewindow getwindowname 2>/dev/null | sed 's/^/    /'
 }
 
+# Drop a pidfile so termstart can guard-restart us after a crash (parity with
+# Haven's `keymap-mon`).  Avalir effectively never reboots, so this is latent
+# insurance--but without it a crash would leave the watcher dead and the
+# keypad-colon mapping would silently break, exactly as happened on Haven
+# across its 2026-06-15 crash.
+echo $$ > "$HOME/.keymap-mon.pid"
+
 prev_kc="$(get-kc 91)"
 prev_nl="$(get-numlock)"
 echo "$(date '+%F %T') START kc91=[$prev_kc] numlock=[$prev_nl] interval=${interval}s pid=$$" >> "$log"

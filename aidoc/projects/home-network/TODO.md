@@ -5,16 +5,6 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
-- **anytime** — Give Avalir the same keymap-mon crash-restart parity Haven got
-  on 2026-07-15. Haven's `keymap-mon` now writes `~/.keymap-mon.pid` and Haven's
-  `termstart` guard-restarts it after a crash; Avalir's `keymap-mon`
-  (`local/avalir/bin/keymap-mon`) writes no pidfile and its termstart has no
-  guard block. Latent, not urgent: Avalir effectively never crashes, so its
-  watcher has run continuously since 2026-06-01 and the gap has never bitten --
-  but if Avalir ever does crash, the keypad colon will silently break there the
-  same way it did on Haven. Fix = mirror the two Haven edits onto Avalir's copies.
-  _(added 2026-07-15 during the Haven keypad-colon watcher-restart fix)_
-
 - **anytime** — Fix the quin npm global prefix in provisioning so `npx`/`ccusage`
   work on a freshly built quin. Two independent gaps hit 2026-07-07 running
   `ccusage blocks` on quin-i-05db6a89fd70b2354: (1) the `bin/ccusage` wrapper
@@ -92,19 +82,23 @@ skill scans this file on load and surfaces due/pending items.
   partitions in the firmware-update item above -- freeing one does not help the
   other. _(added 2026-06-28 during the QNAP/Nakama email scan)_
 
-- **2026-07-14** — Run the weekly QNAP/Nakama mail review: `qnap-mail-check` (on
-  Haven, or from any box -- it re-execs to Haven). Triage anything it surfaces
+- **2026-07-30** — Run the bi-weekly QNAP/Nakama mail review: `qnap-mail-check`
+  (on Haven, or from any box -- it re-execs to Haven). Triage anything it surfaces
   (security advisories, device Critical/storage/network/power alerts); the routine
   IHM + marketing noise is auto-suppressed. **RECURRING -- re-arm on completion:**
   when done, move this to Done with the completion date AND re-add a fresh copy
-  dated +7 days (`date -d '+7 days' +%F`). Interval rationale: QNAP advisories land
-  roughly every 1-2 weeks and the check is cheap, so weekly keeps detection latency
-  short without nagging. **Cadence is adjustable:** weekly/bi-weekly is fine while
-  Nakama stays non-internet-exposed (confirmed not exposed 2026-06-28); TIGHTEN it
-  once intentional exposure is turned on (the pre-auth QTS CVEs start mattering in
-  real time then). If this ever gets wired to cron, retire this recurring item.
-  _(added 2026-06-28 during the QNAP/Nakama email scan; re-armed 2026-07-07 after
-  the 2026-07-05 run completed)_
+  dated +14 days (`date -d '+14 days' +%F`). Interval rationale: QNAP advisories
+  land roughly every 1-2 weeks, so bi-weekly still catches each batch about once;
+  **extended weekly -> bi-weekly on 2026-07-16** after two consecutive routine
+  checks (2026-07-07, 2026-07-16) came back with nothing actionable and the box
+  stays non-internet-exposed. **Cadence is coupled to exposure, not the clean
+  streak:** bi-weekly is fine while Nakama stays non-internet-exposed (confirmed
+  not exposed 2026-06-28); TIGHTEN back toward weekly the moment intentional
+  exposure is turned on (the pre-auth QTS CVEs start mattering in real time then).
+  Better long-term: wire it to a Haven cron that only pings on actionable items
+  and retire this recurring item. _(added 2026-06-28 during the QNAP/Nakama email
+  scan; last re-armed 2026-07-16 after the 2026-07-16 run completed, cadence
+  extended to bi-weekly same day)_
 
 - **anytime** — Confirm the "Reset Window Manager" panel launcher actually runs
   the new `/usr/local/sbin/fix-wm` rather than the cached old `marco --replace`.
@@ -141,11 +135,15 @@ skill scans this file on load and surfaces due/pending items.
     browser is the top endpoint attack surface, it's actively used, and it's 4
     versions behind (likely multiple RCE-class fixes). Independent, no reboot
     (just restart the browser).
-  - **[P1] Remove Firefox entirely** (`apt purge firefox firefox-locale-en`).
-    Near-zero-risk quick win that *reduces* attack surface: drops a 34-versions-
-    behind (118), never-used browser instead of carrying it as latent exposure.
-    Not the primary browser (Vivaldi + ungoogled-chromium are). Independent, no
-    reboot, ~2 min.
+  - **[P1 -- DONE 2026-07-16] Remove Firefox entirely** (`apt purge firefox
+    firefox-locale-en`). Near-zero-risk quick win that *reduces* attack surface:
+    dropped the 34-versions-behind (118), never-used browser instead of carrying
+    it as latent exposure. Not the primary browser (Vivaldi + ungoogled-chromium
+    are). DONE: dry-run confirmed only the 2 packages removed (no desktop cascade
+    -- the `libreoffice-help` rdeps are OR-alternatives satisfied by Chrome/
+    Vivaldi); purged on Avalir, 242 MB freed, `/usr/bin/firefox` gone, default
+    browser still Vivaldi, `~/.mozilla` profile left intact. (Left the now-orphaned
+    `libu2f-udev` for a future `apt autoremove`.)
   - **[P2] Upgrade all system/invisible packages with outstanding security
     patches** -- the bulk of the 487 (glibc/libc6, systemd, mesa 23.0->23.2 [19
     display-stack pkgs], xorg-core/xwayland, bluez, network-manager, ...). Highest
@@ -306,14 +304,6 @@ skill scans this file on load and surfaces due/pending items.
   the 2026-06-09 opt-in-notifications build (user: "enticing, but maybe a future
   feature"). _(added 2026-06-09 during claude-notify build)_
 
-- **anytime** — DRY up `bin/term-quin` to use the new `bin/sandbox-ssh-target`
-  helper (which was extracted from term-quin's own Tailscale-IP lookup during
-  the 2026-06-09 notification build). term-quin still carries its own inline copy
-  of the `tailscale status | awk '/quin-/'` logic; point it at sandbox-ssh-target
-  so there's a single definition of "how to reach the current sandbox". Low risk,
-  but it touches the daily sandbox launcher, so verify an actual `term-quin`
-  launch afterward. _(added 2026-06-09 during claude-notify build)_
-
 - **anytime** — Implement the durable keypad-colon fix (TWO_LEVEL/XKB level), now
   that mechanism #2 is IDENTIFIED (2026-06-04): every ECOXGEAR Bluetooth speaker
   connect makes X add an AVRCP "keyboard" device and recompile the keymap (pc105/us
@@ -396,21 +386,13 @@ skill scans this file on load and surfaces due/pending items.
   a separate tool for `~/` (borg, restic, rdiff-backup). _(added 2026-05-23 during
   May 17 follow-up audit)_
 
-- **anytime** — Timeshift post-reschedule residuals (spun out of the 2026-06-08
-  verification, see Done). (1) **Boot pruning with `schedule_boot=false`** is
-  still unprovable: currently 2 B snapshots (May 22, June 4) sit exactly at
-  `count_boot=2`, so we can't tell whether timeshift prunes B's when its own
-  boot schedule is off until Haven reboots a 3rd time (rare). If B's ever climb
-  past 2, prune manually and rethink. (2) **Explicit `W`/`M` cron lines are
-  redundant** -- timeshift AUTO-PROMOTES the daily 04:23 `--tags D` create to
-  weekly/monthly whenever that level is due (verified June 6 -> W, June 7 -> M),
-  so the explicit 04:43 Sun W and 05:03 1st M lines in
-  `conf/crontab/haven-timeshift.cron-d` double up on boundary days (June 7 got
-  both a promoted M at 04:23 and an explicit W at 04:43; weekly transiently hit
-  3 vs `count_weekly=2`). Decide whether to drop the explicit W/M lines and let
-  promotion do the work (cleaner: one quiet-hour create/day, timeshift tags it).
-  Low priority -- both paths are functional, just redundant. _(added 2026-06-08
-  during Timeshift reschedule verification)_
+- **anytime** — Timeshift residual: **boot pruning with `schedule_boot=false`**
+  is still unprovable. Currently 2 B snapshots (2026-06-10, 2026-06-15) sit
+  exactly at `count_boot=2`, so we can't tell whether timeshift prunes B's when
+  its own boot schedule is off until Haven reboots a 3rd time (rare). If B's ever
+  climb past 2, prune manually and rethink. (The sibling residual -- redundant
+  explicit W/M cron lines -- was resolved 2026-07-16, see Done.) _(added
+  2026-06-08 during Timeshift reschedule verification)_
 
 - **anytime** — Clean up the dead `/home/buddy/*` exclusion entries in
   `/etc/timeshift/timeshift.json` (26 entries added on May 17). They're no-ops given
@@ -457,6 +439,69 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-05-27 during vim control-key-map investigation)_
 
 ## Done
+
+- ~~2026-07-16~~ — Removed the redundant explicit weekly/monthly Timeshift cron
+  creates from `conf/crontab/haven-timeshift.cron-d` (the `--tags W` 04:43-Sun and
+  `--tags M` 05:03-1st lines), leaving only the daily `--tags D` (04:23) and the
+  `@reboot --tags B`. Timeshift auto-promotes the daily create to W/M when a
+  weekly/monthly is due (governed by `schedule_weekly/monthly` + `count_*` in
+  `timeshift.json`; promotion verified 2026-06-08), so the explicit lines only
+  duplicated that -- a not-wrong-but-unnecessary second path that bred confusion.
+  Documented the promotion behavior in the file header with a "do not re-add
+  them" note. Deployed to Haven: `sudo cp` to `/etc/cron.d/timeshift-local`
+  (a hand-maintained copy, NOT a symlink / not `makeln`-managed), verified
+  byte-identical to source, 644 root:root, only the D + @reboot B cron lines
+  remain, cron running. Confirmed this touches nothing the Timeshift GUI manages
+  or overwrites (the GUI only owns `timeshift.json` + the `timeshift-hourly/boot`
+  crons it rewrites; our `timeshift-local` it never touches). _(added 2026-06-08
+  during Timeshift reschedule verification, completed 2026-07-16 during the
+  x-aidoc-project session)_
+
+- ~~2026-07-16~~ — DRY'd up `bin/term-quin` to use the shared `bin/sandbox-ssh-target`
+  helper instead of its own inline `tailscale status | awk '/quin-/'` lookup, so
+  term-quin and the notification monitor now share one definition of how to reach
+  the current sandbox. The helper's `-p 8822 user@ip` output folds in the port and
+  `$CE_REMOTE_USERNAME` that term-quin used to assemble by hand (and anchors the
+  hostname match to `^quin-`, tighter than the old line-wide `/quin-/`). Verified:
+  `bash -n` clean on term-quin and on its generated wrapper; the helper resolves
+  the identical IP the old inline code did (<quin-tailscale-ip>); and a live
+  `ssh $(sandbox-ssh-target) hostname` connected end-to-end (returned
+  `quin-i-05db6a89fd70b2354`, exit 0), confirming PATH resolution + `$target`
+  word-splitting + connect all work. Full interactive GUI launch not exercised
+  from the agent session (SANDBOX was an error-string there), but the changed
+  code path is verified live. _(added 2026-06-09 during claude-notify build,
+  completed 2026-07-16 during the x-aidoc-project session)_
+
+- ~~2026-07-16~~ — Gave Avalir the same `keymap-mon` crash-restart parity Haven
+  got in `68d29cd`. This WAS that commit's filed TODO -- 68d29cd fixed only Haven
+  and filed this item for Avalir; verified 2026-07-16 it had not since been
+  applied (no pidfile write, no termstart reference, no uncommitted edits).
+  Mirrored the two Haven edits onto Avalir's copies: `local/avalir/bin/keymap-mon`
+  now writes `~/.keymap-mon.pid`, and `local/avalir/bin/termstart` gained a
+  `kill -0` pidfile guard that relaunches it -- a standalone block, since Avalir's
+  termstart has no viv-mon/bulk-charge monitor group to join. Also restarted the
+  live watcher (running since 2026-06-01 under the old code, so it had never
+  written a pidfile): old pid 2732703 -> new 3943951, which wrote the pidfile and
+  logged a clean START with kc91's colon mapping intact. `bash -n` clean on both
+  scripts; guard verified idempotent (skips while the watcher is alive). Latent
+  insurance -- Avalir effectively never reboots -- but a crash will no longer
+  silently break the keypad colon there the way it did on Haven. _(added
+  2026-07-15 in 68d29cd during the Haven keypad-colon watcher-restart fix,
+  completed 2026-07-16 during the x-aidoc-project session)_
+
+- ~~2026-07-16~~ — Weekly QNAP/Nakama mail review (was the dated 2026-07-14 item;
+  ran 2 days late). **DONE; nothing actionable.** Ran `qnap-mail-check`
+  authoritatively from Avalir (re-exec'd to Haven, last-check pointer advanced to
+  2026-07-16T14:23). 21 messages since the 2026-07-07 last-check, **all noise**
+  (18 IHM disk-health scans, 3 QNAP marketing), auto-suppressed -- no security
+  advisories, no Critical Log Alerts, no storage/network/power alerts. Note the
+  2026-07-02 "[App Center] Updates temporarily unavailable" CRITICAL flagged last
+  cycle did NOT recur, consistent with it having been the transient QNAP-side
+  hiccup diagnosed then. Re-armed for 2026-07-30, and cadence **extended weekly ->
+  bi-weekly** this run (two consecutive clean routine checks + box still
+  non-internet-exposed; see Outstanding). _(added 2026-06-28 during the
+  QNAP/Nakama email scan, completed 2026-07-16 during the x-aidoc-project
+  session)_
 
 - ~~2026-07-07~~ — Weekly QNAP/Nakama mail review (was the dated 2026-07-05 item;
   ran 2 days late). **DONE.** Ran `qnap-mail-check` authoritatively from Avalir

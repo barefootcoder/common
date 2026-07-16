@@ -3,6 +3,17 @@ source bash_funcs
 
 termstart-common
 
+# Keypad-colon self-heal watcher: `keymap-mon` reapplies `~/.Xmodmap` within
+# ~5s if a keymap recompile wipes kc91's colon mapping.  It dies on a crash
+# like any other process, so guard-restart it here via its pidfile (parity with
+# Haven).  Avalir effectively never reboots, so this is latent insurance--but
+# if it ever does crash, this keeps the colon fix self-healing.  See
+# `aidoc/projects/home-network/keypad-colon-investigation.md`
+if ! kill -0 "$(cat ~/.keymap-mon.pid 2>/dev/null)" 2>/dev/null
+then
+	nohup ~/local/bin/keymap-mon >/dev/null 2>&1 &
+fi
+
 cd $CHEOPSROOT
 vagrant up
 

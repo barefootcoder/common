@@ -14,14 +14,16 @@ cat > $wrapper <<'WRAPPER'
 #!/bin/bash
 logfile=/tmp/term-quin.log
 
-# Prefer Tailscale direct SSH (avoids SSM data corruption issues)
-quin_ip=$(tailscale status 2>/dev/null | awk '/quin-/{print $1}')
+# Prefer Tailscale direct SSH (avoids SSM data corruption issues).  The sandbox
+# lookup lives in the shared `sandbox-ssh-target` helper, so `term-quin` and the
+# notification monitor share one definition of how to reach the current sandbox.
 declare -a ssh_opts=( -v )
-if [[ $quin_ip ]]
+target=$(sandbox-ssh-target)
+if [[ $target ]]
 then
-	echo "[$(date)] Connecting via Tailscale ($quin_ip)" >> $logfile
-	ssh_opts=( "${ssh_opts[@]}" -A -p 8822 -o ServerAliveInterval=60 -o ServerAliveCountMax=3 )
-	ssh "${ssh_opts[@]}" $CE_REMOTE_USERNAME@$quin_ip 2>> $logfile
+	echo "[$(date)] Connecting via Tailscale ($target)" >> $logfile
+	ssh_opts=( "${ssh_opts[@]}" -A -o ServerAliveInterval=60 -o ServerAliveCountMax=3 )
+	ssh "${ssh_opts[@]}" $target 2>> $logfile
 else
 	echo "[$(date)] Tailscale unavailable, falling back to SSM" >> $logfile
 	$CEROOT/devtools/cessh -D "${ssh_opts[@]}" $SANDBOX 2>> $logfile

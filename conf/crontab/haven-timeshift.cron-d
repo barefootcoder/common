@@ -3,10 +3,17 @@
 # whenever it runs, silently reverting any edits (learned 2026-05-17, solved
 # 2026-06-04).  It leaves files it does not own -- like this one -- alone.
 #
-# The unconditional creates below pin the heavy snapshot work at quiet hours;
+# The daily create below pins the heavy snapshot work at a quiet hour;
 # timeshift's hourly --check grid then never finds a snapshot due and stays a
 # ~200ms no-op, ending the midday top-of-hour snapshot drift (the June 4
 # daily fired at 14:00).
+#
+# Weekly and monthly snapshots need NO explicit create line: timeshift
+# auto-promotes the daily 04:23 --create to --tags W / --tags M whenever a
+# weekly/monthly is due (governed by schedule_weekly/monthly + count_weekly/
+# monthly in timeshift.json; verified 2026-06-08).  Explicit W/M lines used to
+# live here too but only duplicated that promotion, so they were removed
+# 2026-07-16 -- do not re-add them.
 #
 # The @reboot line replaces timeshift's own boot snapshot (schedule_boot set
 # to false 2026-06-04, which made timeshift remove its own timeshift-boot
@@ -19,6 +26,4 @@ PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 MAILTO=""
 
 23 4 * * *  root  ionice -c3 nice -n 19 timeshift --create --scripted --tags D
-43 4 * * 0  root  ionice -c3 nice -n 19 timeshift --create --scripted --tags W
-3  5 1 * *  root  ionice -c3 nice -n 19 timeshift --create --scripted --tags M
 @reboot     root  sleep 45m && ionice -c3 nice -n 19 timeshift --create --scripted --tags B
