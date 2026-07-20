@@ -430,13 +430,24 @@ skill scans this file on load and surfaces due/pending items.
   a new folder definition on the receiving side and a per-device "send only"
   config on the phone. _(added 2026-05-25 during phone replacement session)_
 
-- **anytime** — Vim control-key-map heisenbug: instrumentation is now live on the
-  timer vim (keylog `-W`, event log, `\d`/`:TimerDump` capture → `~/local/log/vimkeys/`).
-  When the bug next trips, press `\d` *before restarting*, then analyze the resulting
-  `broken-<ts>.keys` (replay with `vim -s … -u ~/.vim-timer`) against `timer-events.log`
-  to find the trigger. Remove the instrumentation once caught. See
-  `summary:vim-control-key-map-bug.md` for the full signature and removal steps.
-  _(added 2026-05-27 during vim control-key-map investigation)_
+- **2026-08-16** — Vim control-key-map heisenbug: VERIFY the config workaround
+  held. CAUSE was identified 2026-07-19 as vim's `seenModifyOtherKeys` sticky-flag
+  bug (vim/vim#9014 / #11403, Ubuntu #1956062; fixed upstream PR #11413 / ~patch
+  9.0.0954; both boxes are pre-fix 8.2.3995). WORKAROUND APPLIED 2026-07-19:
+  active-disable of modifyOtherKeys in `rc/vim-timer` (`let &t_TI/&t_TE =
+  "\e[>4;0m"`), re-asserted on every `fake_timer` shell-out. Check `~/local/log/
+  vimkeys/timer-events.log` + any new `broken-*.txt` on/after this date: if NO
+  recurrence in ~4 weeks of the (now-restarted) timer vim, declare the fix good
+  and REMOVE the instrumentation (removal steps in the summary). If it DID recur,
+  the `CSI > 4 ; 0 m` isn't propagating through screen -- escalate to a
+  screen/emulator-level modifyOtherKeys disable, or upgrade vim past 9.0.0954.
+  STILL OPEN regardless: the plain `vim -S` (vim-session) case on Haven has no
+  synced config home (no `~/.vimrc`; normal vims run on defaults) -- decide
+  whether to add a repo-synced minimal `~/.vimrc` (source `defaults.vim` then
+  disable modifyOtherKeys) or a per-host `/etc/vim/vimrc.local`. See
+  `summary:vim-control-key-map-bug.md` (2026-07-19 sections) for the mechanism,
+  the getchar()=20 correction, and the applied fix.
+  _(added 2026-05-27, cause identified + workaround applied 2026-07-19 during the live-capture session)_
 
 ## Done
 

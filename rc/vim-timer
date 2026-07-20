@@ -2,6 +2,15 @@
 :se undolevels=1000
 :se ruler
 :se pastetoggle=<Ins>
+:" vim#9014 workaround (2026-07-19): under term=screen this vim does NOT enable
+:" modifyOtherKeys itself, but it can still RECEIVE a stray CSI-27 through screen,
+:" which flips vim's sticky seenModifyOtherKeys flag and silently kills every raw
+:" <C-x> map until restart.  Actively tell the terminal to turn modifyOtherKeys
+:" OFF on entering raw mode (t_TI, re-sent after every :! shell-out, so the timer
+:" maps keep re-asserting it) and on exit (t_TE).  See home-network
+:" summary:vim-control-key-map-bug.md.  Drop this if we upgrade past vim 9.0.0954.
+:let &t_TI = "\e[>4;0m"
+:let &t_TE = "\e[>4;0m"
 :map g G
 :nmap Y y$
 :map <C-Y> :files<CR>

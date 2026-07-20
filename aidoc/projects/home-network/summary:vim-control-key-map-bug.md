@@ -1,8 +1,12 @@
 # Vim Control-Key Mapping Heisenbug — Investigation & Instrumentation
 
-**Date:** 2026-05-27
-**Status:** Root cause *narrowed but unconfirmed*; instrumentation installed to
-catch the next occurrence. Cure remains "restart vim."
+**Date:** 2026-05-27 (root cause identified 2026-07-19)
+**Status:** ROOT CAUSE IDENTIFIED (2026-07-19): vim's `seenModifyOtherKeys`
+sticky-flag bug -- vim/vim#9014 / #11403, Ubuntu #1956062. Fixed upstream
+(PR #11413, ~patch 9.0.0954); both boxes run 8.2.3995, which predates/omits
+that fix. Cure remains "restart vim" until we upgrade vim or disable
+modifyOtherKeys. See the 2026-07-19 section at the bottom for the full
+breakthrough (and why the May "ruled out modifyOtherKeys" call was wrong).
 
 ## Symptom (precise signature)
 
@@ -213,3 +217,117 @@ with the now-much-better instrumentation (CmdlineLeave will capture every
 Initial form was `if !v:event.abort` — but `v:event` doesn't always have
 the `abort` key on this vim, raising `E716: Key not present in Dictionary`.
 Replaced with `if !get(v:event,'abort',0)` (safe default to "not aborted").
+
+## 2026-07-19 -- ROOT CAUSE IDENTIFIED: the modifyOtherKeys / seenModifyOtherKeys bug
+
+The bug recurred on **2026-07-18** in a timer vim with **15-day uptime**
+(started Jul 4 20:45).  This time the `CmdlineLeave` event log pinned the
+window precisely, a second (non-timer) vim broke in parallel, and the
+still-broken session was captured live -- and together those cracked it.
+It is **vim/vim#9014** ("Ctrl shortcuts stop working after Ctrl-;") /
+**#11403** / Ubuntu **#1956062** ("vim mis-manages modifyOtherKeys on
+xterms"): vim's internal **`seenModifyOtherKeys`** flag.
+
+### The mechanism (now confirmed, not a guess)
+
+`seenModifyOtherKeys` defaults FALSE.  The **first** time vim receives a
+modifyOtherKeys escape (`CSI 27 ; {mod} ; {code} ~`) from **any** modified
+keypress, it flips TRUE -- and stays TRUE for the life of the process (only
+restart clears it).  Once set, vim expects control keys in the
+modifyOtherKeys encoding and **stops firing mappings bound to the legacy raw
+control bytes**.  Printable and `<Esc>`-led maps are untouched (they never
+depended on that encoding).  That is our exact signature.
+
+The trigger is a single modifyOtherKeys sighting.  modifyOtherKeys **level
+1** (the common case) only encodes keys that lack a traditional C0 code --
+`<C-;>`, `<C-Space>`, `<C-/>`, shifted function/arrow keys, etc.  Pressing
+ONE of those (or a screen paste / app that injects a `CSI 27` or toggles
+modifyOtherKeys) flips the flag.  It can happen at any time, including while
+idle -- you only notice on the NEXT raw `<C-x>` press.  That is why the
+Jul 18 break landed in a ~75-min idle gap (last good `<C-P>` at 19:34:52,
+discovered broken ~20:50) rather than during heavy control-key use, and why
+a plain long-uptime `vim -S` on Haven broke identically -- it is not
+timer-specific at all.
+
+### Why May WRONGLY ruled this out (the key correction)
+
+The 2026-05-27 notes dismissed "modifyOtherKeys / CSI-u re-encoding" because
+`:echo getchar()` on `<C-T>` returned **20** (raw 0x14), concluding "vim
+receives the raw byte, not an escape sequence."  **That inference was
+wrong.**  Under modifyOtherKeys **level 1**, ordinary Ctrl+letter combos
+(which have C0 codes) are STILL sent raw -- so `getchar()` correctly returns
+20 even while the bug is fully active.  getchar()=20 does NOT rule out
+modifyOtherKeys; it is exactly what level-1 modifyOtherKeys looks like.  We
+reconfirmed `getchar()`=20 on BOTH the avalir timer vim and the Haven
+`vim -S` on 2026-07-19 -- consistent with the bug, not against it.
+
+### Evidence from the live capture (`broken-20260719T211335.txt`)
+
+- Map table 100% intact; `verbose nmap <C-T>` shows the map present, "Last
+  set from ~/.vim-timer line 10" -- present but not firing (lookup skipped).
+- `mode=n state=S`, `eventignore=` empty -- nothing wedged in typeahead;
+  static state looks normal (as expected -- the flag is not queryable).
+- `t_BE/t_TI/t_TE` all empty, but a FRESH `vim -u ~/.vim-timer` shows the
+  same empties -- so that is normal for `term=screen`, not corruption.  (It
+  also means vim is not the one ENABLING modifyOtherKeys via t_TI; the
+  `CSI 27` reaches it from the outer terminal through screen.)
+- The messages log caught the failure in the act: nine repetitions of
+  "Type :qa! and press <Enter> to abandon all changes and exit Vim" -- the
+  nag vim prints on a bare `<C-C>` (interrupt) over a modified buffer,
+  i.e. the `<C-C>` map fell through to the built-in.
+
+### The fix (pending decision -- see TODO)
+
+Ranked:
+1. **Upgrade vim past the fix** (PR #11413 / ~9.0.0954; current is 9.1).
+   Real cure.  Both boxes are 8.2.3995 via the distro (jammy tops out at
+   8.2); needs a PPA/snap/source build, NOT a plain `apt upgrade`.  Check
+   first whether the `-1ubuntu2.34` package (Haven has `.8`) backported the
+   modifyOtherKeys fix in its changelog -- if so, a package update is the
+   easy win.
+2. **Disable modifyOtherKeys so vim never trips the flag.**  Documented
+   workaround is `let &t_TI = "" | let &t_TE = ""` -- BUT those are already
+   empty here (vim is not enabling it; the outer terminal is), so the plain
+   recipe likely will not help.  The reliable config lever is to have vim
+   actively send the DISABLE sequence (`CSI > 4 ; 0 m`) at startup, or to
+   turn modifyOtherKeys off at the **outer terminal emulator** (still TBD
+   which emulator wraps the screen session).  Needs testing.
+3. Live no-restart workaround: NONE found.  `:!`-shell-outs do NOT *cure* an
+   already-set flag (the timer maps shell out constantly and the bug
+   persisted), and a `:set term=screen` re-detect was tested live on
+   2026-07-19 and also did NOT clear it.  Restart remains the only known cure
+   once the flag is set (which is why the fix has to *prevent* the flag from
+   being set in the first place).
+
+### APPLIED 2026-07-19 -- config workaround (option 2, active-disable form)
+
+Added to `rc/vim-timer` (right after the `:se` block), synced via the repo:
+
+    :let &t_TI = "\e[>4;0m"
+    :let &t_TE = "\e[>4;0m"
+
+`t_TI`/`t_TE` are vim's modifyOtherKeys enable/disable hooks (uppercase, so
+NO alt-screen side effect -- that is lowercase `t_ti`).  The timer vim runs
+`term=screen` so its `t_TI` was empty (pure receiver); setting it to the
+DISABLE sequence `CSI > 4 ; 0 m` makes the timer vim actively turn
+modifyOtherKeys OFF at the terminal on entering raw mode.  Bonus: `t_TI` is
+re-sent after every `:!` shell-out, and the timer maps shell out to
+`fake_timer` on essentially every operation, so the disable is
+*re-asserted constantly* -- it should hold even if another window re-enables
+modifyOtherKeys on the shared outer terminal.  Verified it sources cleanly
+and sets `t_TI`=`^[[>4;0m`.
+
+**Effectiveness is pending real-world verification**: the open question is
+whether `CSI > 4 ; 0 m` from inside a `term=screen` app actually propagates
+through GNU screen to the outer terminal.  The instrumentation STAYS
+installed to confirm (non-)recurrence.  Escalation if it recurs: disable
+modifyOtherKeys at the screen/emulator level, or upgrade vim past 9.0.0954.
+
+**Still uncovered:** the plain long-uptime `vim -S` (vim-session) case on
+Haven -- there is no `~/.vimrc` on either box (normal vims run on vim
+defaults), so there is no synced home for the same tweak yet.  Options if we
+want to cover it: a minimal repo-synced `~/.vimrc` that `source`s
+`defaults.vim` then disables modifyOtherKeys, or a per-host
+`/etc/vim/vimrc.local`.  Deferred pending whether the timer fix holds.
+
+Instrumentation stays installed until the fix is confirmed in the wild.
