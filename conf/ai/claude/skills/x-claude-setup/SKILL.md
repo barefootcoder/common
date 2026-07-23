@@ -30,7 +30,7 @@ Use this reference to understand the local installation before making changes.
 ### Installation & Launch
 
 - **Claude binary**: Native install at `~/.local/bin/claude` (symlink to `~/.local/share/claude/versions/<version>`)
-- **Wrapper script**: `~/common/bin/claude` (Perl) — the user invokes this, not the binary directly
+- **Wrapper script**: `~/common/bin/claude` (Perl)—the user invokes this, not the binary directly
   - Adds `~/common/conf/ai/devtools` and `~/go/bin` to `$PATH`
   - Queries `screen -Q info` to propagate correct terminal dimensions (`$COLUMNS`/`$LINES`)
   - Sets `$TERM=screen-256color` and `$CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`
@@ -53,9 +53,9 @@ These files under `~/.claude/` are symlinks into `~/common/conf/ai/claude/` (ver
 
 **Not symlinked** (local-only): `.credentials.json`, `history.jsonl`, `sessions/`, `projects/`, `cache/`, `plugins/`, `plans/`, `tasks/`
 
-When editing config, edit the real file in `~/common/conf/ai/claude/` — the symlink ensures `~/.claude/` sees it. Changes are committable via git in `~/common`.
+When editing config, edit the real file in `~/common/conf/ai/claude/`—the symlink ensures `~/.claude/` sees it. Changes are committable via git in `~/common`.
 
-**The Edit/Write tool refuses to write through a symlinked file**, erroring with `Refusing to write through symlink: ~/.claude/CLAUDE.md ...`. So if you target a `~/.claude/` path you get bounced — run `readlink -f <path>` and edit the resolved `~/common/conf/ai/claude/...` target (the canonical, git-tracked file, which is what you wanted anyway). A symlinked *parent directory* is fine; only a symlinked target file trips the guard. When creating a **new** config artifact: skills/commands/agents written under `~/.claude/skills|commands|agents/` land in the repo automatically via those directory symlinks, but a brand-new *top-level* file (a new `~/.claude/foo.json`) does NOT — create it under `~/common/conf/ai/claude/` and add a symlink (and to `makeln`), or it stays local-only and is lost on every other machine.
+**The Edit/Write tool refuses to write through a symlinked file**, erroring with `Refusing to write through symlink: ~/.claude/CLAUDE.md ...`. So if you target a `~/.claude/` path you get bounced—run `readlink -f <path>` and edit the resolved `~/common/conf/ai/claude/...` target (the canonical, git-tracked file, which is what you wanted anyway). A symlinked *parent directory* is fine; only a symlinked target file trips the guard. When creating a **new** config artifact: skills/commands/agents written under `~/.claude/skills|commands|agents/` land in the repo automatically via those directory symlinks, but a brand-new *top-level* file (a new `~/.claude/foo.json`) does NOT—create it under `~/common/conf/ai/claude/` and add a symlink (and to `makeln`), or it stays local-only and is lost on every other machine.
 
 ### Terminal Environment (GNU screen)
 
@@ -75,15 +75,16 @@ Claude Code runs inside GNU screen sessions. This causes known issues:
 | `UserPromptSubmit` | `claude-code-clear-notification` | Clears marker when user provides input |
 | `SessionEnd` | `claude-code-clear-notification` | Clears marker on exit |
 | `PostToolUse` | `claude-code-clear-notification` | Clears marker after tool execution |
+| `PreToolUse` | `block-spaced-emdash` | Blocks a `Write`/`Edit` whose content space-pads an em-dash glyph (U+2014) and feeds the fix back to the agent, enforcing the global `CLAUDE.md` writing-style rule |
 
-**Not yet configured but available**: `PreToolUse` hook with `approve-safe-bash` — a Perl script that auto-approves compound Bash commands (pipes, `&&`, `||`) when all segments are read-only. See `conf/ai/devtools/approve-safe-bash` and `aidoc/summary:approve-safe-bash-hook.md`.
+**Available but not yet wired**: a second `PreToolUse` hook, `approve-safe-bash`—a Perl script that auto-approves compound Bash commands (pipes, `&&`, `||`) when all segments are read-only. See `conf/ai/devtools/approve-safe-bash` and `aidoc/summary:approve-safe-bash-hook.md`.
 
 ### MCP Servers (`settings.json` → `mcpServers`)
 
 | Server | Type | Notes |
 |--------|------|-------|
 | `google-sheets` | Local node | `~/proj/claude-code-gsheets-mcp-server/google_sheets_mcp_server.js` |
-| `playwright` | npx | `@playwright/mcp@latest` — runs via npx from cache |
+| `playwright` | npx | `@playwright/mcp@latest`—runs via npx from cache |
 | `atlassian-remote` | SSE | `https://mcp.atlassian.com/v1/sse` |
 
 ### npm Safety
@@ -94,7 +95,7 @@ Claude Code runs inside GNU screen sessions. This causes known issues:
 
 ### Permissions (`settings.json` → `permissions`)
 
-The `allow` list is extensive — read-only commands, git read operations, skill scripts, MCP tools, and safe CLI tools are pre-approved. The `deny` list blocks destructive curl operations and dangerous find flags.
+The `allow` list is extensive—read-only commands, git read operations, skill scripts, MCP tools, and safe CLI tools are pre-approved. The `deny` list blocks destructive curl operations and dangerous find flags.
 
 Key patterns:
 - Skill scripts are allowed for both `/home/buddy/` and `/home/bburden/` paths (home vs. work machine)
@@ -115,6 +116,7 @@ Custom bash script (`statusline-command.sh`) that parses the transcript to show:
 | Script | Purpose |
 |--------|---------|
 | `approve-safe-bash` | PreToolUse hook: auto-approves read-only compound commands |
+| `block-spaced-emdash` | PreToolUse hook: blocks a `Write`/`Edit` that space-pads an em-dash glyph (U+2014) |
 | `check-dir-age` | Checks age of a directory (for staleness detection) |
 | `claude-code-set-notification` | Notification hook: writes attention-needed marker |
 | `claude-code-clear-notification` | Clears notification marker |

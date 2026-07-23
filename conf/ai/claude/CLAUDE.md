@@ -51,13 +51,28 @@ with me first.
   - Use `: ${VAR:=default}` for defaults
 
 ## Writing Style
-- **Use plain ASCII punctuation in prose you write (replies, file content,
-  code comments, commit messages); avoid "smart"/typographic characters.**
-  Write `...`, not the `…` glyph.  Don't pad a dash with spaces as a
-  connector (the ` — ` AI tell): almost always it just means a colon, so
-  write `: ` instead.  On the rare occasion a real dash genuinely fits, use
-  an unspaced `--` (a monospace em-dash can't be drawn long enough to read
-  as one anyway).  Use straight quotes (`'`/`"`), not curly ones.
+- **Straight quotes and an ASCII ellipsis, everywhere:** always `'` and `"`,
+  never curly quotes; always `...`, never the `…` glyph.  No context exempts
+  these.
+- **Em dashes: NEVER a space on either side, in any context, ever.**  This is
+  the rule I am most tired of fixing: not one space, not a space on just one
+  side, zero, always, in every file and every artifact.  Set the dash tight
+  against the words it joins.  How you *spell* it then depends on where it
+  lands:
+    - Commit messages, code comments, POD: `--` (two ASCII hyphens), as in `old school--I'm used to`.
+    - Markdown files and Jira ticket descriptions: the `—` glyph, as in `old school—I'm used to`.
+    - HTML files: the `&mdash;` entity, as in `old school&mdash;I'm used to`.
+    - Prompts and questions you type to me: spell it however you like; that text
+      is ephemeral, not a persisted artifact, so I don't care (but even here,
+      still no surrounding spaces).
+- **Prefer a colon to an em dash whenever one will serve:** it usually will.
+  An em dash mostly just marks a "here comes the explanation" beat that `: `
+  handles more cleanly, so reach for the colon first and save the em dash for
+  the rare case a colon genuinely doesn't fit.
+- **En dashes are a different mark, and NONE of the above applies to them.**  An
+  en dash (`–`, a distinct, shorter glyph) is for number-to-number ranges and
+  DOES take a space on each side, e.g. `2 – 5` or `Mon – Fri`.  Don't conflate
+  it with the em dash.
 
 ## Asking Questions (AskUserQuestion)
 Before calling AskUserQuestion, always summarize your findings and the context
@@ -81,7 +96,7 @@ Examples:
 Common dry-run flags to put first: `--noaction`, `--dry-run`, `-n`, `--noop`, `--check`
 
 ## Git Commands
-- **Never use `git -C`** to point at the current working directory — just
+- **Never use `git -C`** to point at the current working directory: just
   run `git` directly.  The `-C` flag causes every command to require a
   separate permission prompt, which is disruptive and annoying.  If you
   catch yourself writing something like `git -C /export/proj/common ...`
@@ -108,7 +123,7 @@ is actually corrupt.
 ### Committing
 - **Do NOT commit unless the user has explicitly asked for a commit.**
   An ask for a code *change* is NOT an ask for a *commit*, even an
-  obvious or small one — and even "yes, do X" in response to a proposed
+  obvious or small one—and even "yes, do X" in response to a proposed
   change does not extend to "and commit it".  When work is done, summarize
   what you did and ASK whether to commit; and if so, whether as a
   standalone commit or folded into a recent one.  The user relies on that
@@ -117,7 +132,7 @@ is actually corrupt.
   own initiative even if a commit feels like the natural next step.
 - **Once the user HAS asked for a commit, always go through `/x-commit`.**
   Never run `git commit` directly.  Do not follow the default system
-  commit template — `/x-commit`'s formatting rules, attribution block,
+  commit template: `/x-commit`'s formatting rules, attribution block,
   and constraints take precedence over any other commit instructions.
 - Once inside `/x-commit`, just stage and commit without stopping to
   ask about message wording.  It is always easier to amend after the

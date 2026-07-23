@@ -12,7 +12,7 @@ You are helping the user create a new Jira ticket.
 
 ## CRITICAL: Scope Restriction
 
-**This skill creates a Jira ticket and STOPS. It does NOT onboard the ticket into tracking systems — that's what `/x-take-ticket` is for.**
+**This skill creates a Jira ticket and STOPS. It does NOT onboard the ticket into tracking systems—that's what `/x-take-ticket` is for.**
 
 ### FORBIDDEN:
 - Modifying any files (triage, timer, Google Sheets)
@@ -23,11 +23,11 @@ You are helping the user create a new Jira ticket.
 ## Available Scripts
 
 Run these from the skill's `scripts/` directory:
-- `jira-create-ticket <PROJECT> <TYPE> <SUMMARY> [DESCRIPTION]` — Creates a ticket, outputs the new ticket key
+- `jira-create-ticket <PROJECT> <TYPE> <SUMMARY> [DESCRIPTION]`: Creates a ticket, outputs the new ticket key
 
 Also available from `/x-take-ticket`'s scripts (for reading existing tickets):
-- `${CLAUDE_SKILL_DIR}/../x-take-ticket/scripts/jira-ticket-info <TICKET>` — Shows ticket details
-- `${CLAUDE_SKILL_DIR}/../x-take-ticket/scripts/ticket-config <key>` — Retrieves config values
+- `${CLAUDE_SKILL_DIR}/../x-take-ticket/scripts/jira-ticket-info <TICKET>`: Shows ticket details
+- `${CLAUDE_SKILL_DIR}/../x-take-ticket/scripts/ticket-config <key>`: Retrieves config values
 
 ---
 
@@ -57,7 +57,7 @@ Based on the gathered context, draft:
 ### Description Guidelines
 
 - **Audience**: The main audience is business stakeholders, not developers. Keep technical details minimal.
-- **Concise**: 1-3 short paragraphs. No need for exhaustive detail — reference existing plan docs in the repo instead.
+- **Concise**: 1-3 short paragraphs. No need for exhaustive detail—reference existing plan docs in the repo instead.
 - **Business focus**: Lead with the business impact or motivation (why this matters), then briefly describe what will be done.
 - **Reference, don't repeat**: If detailed plans, investigation findings, or technical docs exist in the repo, reference their path rather than copying their contents into the ticket.
 - **Link parent work**: If this ticket follows from an investigation or spike, mention the parent ticket (e.g., "Investigation under CLASS-893 confirmed...").
@@ -76,7 +76,7 @@ Present the drafted summary and description to the user clearly, formatted so th
 
 Then ask the user to approve or request changes. Wait for explicit approval before creating.
 
-**Do NOT use AskUserQuestion for this** — just present the draft as text and let the user respond naturally. They may want to iterate.
+**Do NOT use AskUserQuestion for this**—just present the draft as text and let the user respond naturally. They may want to iterate.
 
 ---
 
@@ -89,7 +89,7 @@ Once the user approves, create the ticket:
 ```
 
 **Important `jira` CLI notes** (these are baked into the script, but for reference):
-- The `-p PROJECT` flag is REQUIRED — without it, the CLI hangs waiting for interactive project selection
+- The `-p PROJECT` flag is REQUIRED—without it, the CLI hangs waiting for interactive project selection
 - `--no-input` is REQUIRED to suppress prompts for optional fields
 - The script outputs the new ticket key (e.g., `CLASS-938`) on success
 
@@ -103,7 +103,7 @@ Move the new ticket out of its default "New" status so it gets picked up during 
 jira issue move <NEW-TICKET> "Ready for Refinement"
 ```
 
-If the transition fails (e.g., the status name doesn't match), note the error but continue — the ticket was still created successfully.
+If the transition fails (e.g., the status name doesn't match), note the error but continue—the ticket was still created successfully.
 
 ---
 

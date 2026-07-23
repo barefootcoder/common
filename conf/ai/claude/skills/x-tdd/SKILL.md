@@ -22,26 +22,26 @@ Wrote code before the test? Delete it. Start over. Don't keep it as "reference,"
 
 Every unit of work follows this exact sequence. No shortcuts, no reordering.
 
-### 1. RED — Write One Failing Test
+### 1. RED: Write One Failing Test
 
 - Test a single behavior
 - Use a clear name that describes the expected behavior
 - Use real code, not mocks (unless truly unavoidable)
 - The test should demonstrate the desired API
 
-### 2. Verify RED — Run the Test, Watch It Fail
+### 2. Verify RED: Run the Test, Watch It Fail
 
 **Mandatory. Never skip.**
 
 Confirm:
-- The test **fails** (not errors — compilation errors don't count)
+- The test **fails** (not errors—compilation errors don't count)
 - The failure message matches expectations
 - It fails because the feature is missing, not because of a typo or setup error
 
 If the test passes immediately, you're testing existing behavior. Fix the test.
 If the test errors, fix the error and re-run until it fails correctly.
 
-### 3. GREEN — Write Minimal Code to Pass
+### 3. GREEN: Write Minimal Code to Pass
 
 Write the simplest code that makes the test pass. Nothing more.
 
@@ -49,7 +49,7 @@ Write the simplest code that makes the test pass. Nothing more.
 - Don't refactor other code
 - Don't add configurability "for later"
 
-### 4. Verify GREEN — Run the Test, Watch It Pass
+### 4. Verify GREEN: Run the Test, Watch It Pass
 
 **Mandatory.**
 
@@ -58,10 +58,10 @@ Confirm:
 - All existing tests still pass
 - No warnings or errors in output
 
-If the test fails, fix the code — not the test.
+If the test fails, fix the code—not the test.
 If other tests broke, fix them now before continuing.
 
-### 5. REFACTOR — Clean Up (Optional)
+### 5. REFACTOR: Clean Up (Optional)
 
 Only after green:
 - Remove duplication
@@ -74,7 +74,7 @@ Keep all tests green throughout. Don't add new behavior during refactoring.
 
 Next failing test for the next behavior.
 
-## Red Flags — Stop and Correct
+## Red Flags: Stop and Correct
 
 If any of these occur, acknowledge the violation, delete the offending code, and restart with a failing test:
 

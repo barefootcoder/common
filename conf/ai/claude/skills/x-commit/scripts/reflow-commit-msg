@@ -1,6 +1,6 @@
 #!/usr/bin/env perl
 
-# reflow-commit-msg — mechanically wrap a drafted commit message to a fixed
+# reflow-commit-msg: mechanically wrap a drafted commit message to a fixed
 # width so it renders well on GitHub, without the model having to count
 # characters as it writes.
 #
@@ -67,7 +67,7 @@ for my $i (0 .. $#lines)
 {
     my $line = $lines[$i];
 
-    # The subject line is sacred — never reflow it.
+    # The subject line is sacred: never reflow it.
     if ($i == 0)
     {
         say $line;

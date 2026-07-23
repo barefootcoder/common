@@ -1,6 +1,6 @@
 ---
 name: x-plan-review
-description: "Review an implementation plan by spawning 8 parallel subagents (4 prompt variants × 2 runs) plus a synthesis agent. Produces a clean actionable checklist next to the plan, plus a detailed synthesis in a sibling subdir. Invoke ONLY when the user has explicitly asked for a plan review — NOT proactively because a plan exists, because a plan was just written, or because work feels complete. Each invocation spawns 9 subagents, which is non-trivial in cost; this must be a deliberate user choice."
+description: "Review an implementation plan by spawning 8 parallel subagents (4 prompt variants × 2 runs) plus a synthesis agent. Produces a clean actionable checklist next to the plan, plus a detailed synthesis in a sibling subdir. Invoke ONLY when the user has explicitly asked for a plan review—NOT proactively because a plan exists, because a plan was just written, or because work feels complete. Each invocation spawns 9 subagents, which is non-trivial in cost; this must be a deliberate user choice."
 argument-hint: <path-to-plan-file>
 disable-model-invocation: true
 ---
@@ -10,7 +10,7 @@ disable-model-invocation: true
 Reviews an implementation plan by spawning multiple subagents under
 different prompt variants, then synthesizes their reports into an
 actionable checklist for plan revision. The variants were selected
-empirically — see the experimental data at
+empirically—see the experimental data at
 `/var/local/CE-src/aidoc/ticket-docs/CLASS-990/prompt-experiment/` for
 the rationale.
 
@@ -26,22 +26,22 @@ guess.
 
 Given a plan at `<plan-dir>/<plan-name>.md`, this skill produces:
 
-1. **`<plan-dir>/plan-updates.md`** — clean, actionable checklist for
+1. **`<plan-dir>/plan-updates.md`**: clean, actionable checklist for
    updating the plan. The primary user-facing artifact.
-2. **`<plan-dir>/plan-review/synthesis.md`** — detailed
+2. **`<plan-dir>/plan-review/synthesis.md`**: detailed
    finding-by-finding analysis with evidence.
-3. **`<plan-dir>/plan-review/reports/{variant}-run-{N}.md`** — the 8
+3. **`<plan-dir>/plan-review/reports/{variant}-run-{N}.md`**: the 8
    raw subagent reports.
-4. **`<plan-dir>/plan-review/prompts/{variant}.md`** — substituted
+4. **`<plan-dir>/plan-review/prompts/{variant}.md`**: substituted
    copies of the prompts that were used (for reproducibility).
-5. **`<plan-dir>/plan-review/README.md`** — brief description of the
+5. **`<plan-dir>/plan-review/README.md`**: brief description of the
    run.
 
 Existing outputs at these paths are overwritten without warning.
 
 ## Workflow
 
-### Step 1 — Verify the plan path
+### Step 1: Verify the plan path
 
 Confirm the argument is an existing readable file. If not, report the
 error to the user and stop. Do not improvise (don't search for similar
@@ -49,7 +49,7 @@ files, don't suggest alternatives without being asked).
 
 Resolve to an absolute path; use that absolute path everywhere below.
 
-### Step 2 — Compute output paths
+### Step 2: Compute output paths
 
 Given absolute plan path `<plan_path>`:
 
@@ -62,13 +62,13 @@ Given absolute plan path `<plan_path>`:
 - `synthesis_path` = `<subdir>/synthesis.md`
 - `readme_path` = `<subdir>/README.md`
 
-### Step 3 — Create the directory structure
+### Step 3: Create the directory structure
 
 ```bash
 mkdir -p <prompts_dir> <reports_dir>
 ```
 
-### Step 4 — Save substituted prompt copies and README
+### Step 4: Save substituted prompt copies and README
 
 The 4 review-variant templates and the synthesis template live in this
 skill's `prompts/` subdirectory at
@@ -100,9 +100,9 @@ Target plan: [{PLAN_BASENAME}]({PLAN_REL})
 
 ## What's here
 
-- [`synthesis.md`](synthesis.md) — detailed finding-by-finding analysis
-- [`reports/`](reports/) — raw outputs from the 8 review agents
-- [`prompts/`](prompts/) — the prompts used (4 review + 1 synthesis)
+- [`synthesis.md`](synthesis.md): detailed finding-by-finding analysis
+- [`reports/`](reports/): raw outputs from the 8 review agents
+- [`prompts/`](prompts/): the prompts used (4 review + 1 synthesis)
 - The clean action list is at [`../plan-updates.md`](../plan-updates.md)
 
 ## How it was generated
@@ -112,7 +112,7 @@ review subagents, plus 1 synthesis subagent. See [`prompts/`](prompts/)
 for the exact prompts used.
 ```
 
-### Step 5 — Launch 8 review agents in parallel
+### Step 5: Launch 8 review agents in parallel
 
 For each of the 4 variants and each of 2 runs (run-1 and run-2),
 construct the full prompt by reading
@@ -121,7 +121,7 @@ both `{PLAN_PATH}` (with `<plan_path>`) and `{REPORT_PATH}` (with
 `<reports_dir>/<variant>-run-<N>.md`).
 
 **Launch all 8 in a SINGLE message** containing 8 parallel Agent tool
-calls. This is essential — it gives the strongest isolation guarantee
+calls. This is essential—it gives the strongest isolation guarantee
 (no agent can see another's output). Do not batch them across multiple
 messages.
 
@@ -129,8 +129,8 @@ For every Agent call:
 
 - `subagent_type`: `general-purpose`
 - `description`: brief, e.g. `"Plan review (<variant>, run <N>)"`
-- **Do NOT specify `model`** — agents inherit the session's model.
-- **Do NOT set `run_in_background`** — keep all agents in the
+- **Do NOT specify `model`**: agents inherit the session's model.
+- **Do NOT set `run_in_background`**: keep all agents in the
   foreground so the skill blocks until all complete.
 
 Wait for all 8 results.
@@ -139,7 +139,7 @@ If any agent fails to produce its report file at the expected path,
 report the failure to the user and stop. Do not relaunch; do not
 improvise.
 
-### Step 6 — Launch the synthesis agent
+### Step 6: Launch the synthesis agent
 
 Read `~/.claude/skills/x-plan-review/prompts/synthesis.md`, substitute
 all four placeholders:
@@ -155,7 +155,7 @@ Launch a single Agent call with `subagent_type: general-purpose`, no
 The synthesis agent writes both `<synthesis_path>` and `<action_list>`
 in one pass.
 
-### Step 7 — Report to the user
+### Step 7: Report to the user
 
 State plainly:
 
@@ -164,7 +164,7 @@ State plainly:
 - A rough count of items in the action list, broken down by severity
   (read the action list to count)
 
-Do not summarize the findings themselves — the user can read the file.
+Do not summarize the findings themselves—the user can read the file.
 
 ## Failure handling
 
@@ -180,12 +180,12 @@ Per project policy: **stop on failure, do not improvise.**
 
 - Variants were selected based on an experiment at
   `aidoc/ticket-docs/CLASS-990/prompt-experiment/`. Don't add 01
-  (bare-evaluate) or 03 (explain-concerns) — they were dropped for
-  redundancy with 02 and 04. Don't add 06 (steel-man) — it had the
+  (bare-evaluate) or 03 (explain-concerns)—they were dropped for
+  redundancy with 02 and 04. Don't add 06 (steel-man)—it had the
   worst recall and was the only variant to produce a fabricated
   finding.
 - The "do not pad the list" nudge in every variant template is
-  load-bearing — keep it.
+  load-bearing—keep it.
 - 07 (failure-mode-checklist) uses generic categories, not
   data-migration-specific ones. If you re-specialize for a particular
   plan type, fork the template, don't replace the generic one.

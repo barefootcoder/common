@@ -50,7 +50,7 @@ Ask the user these questions (use AskUserQuestion tool):
 5. **Forked context**: Should it run in an isolated subagent (`context: fork`)?
    - **Fork when**: The skill does heavy exploration (many file reads/greps) that would bloat context, OR conversation isolation is actively desirable, OR the user plans to keep working for many turns after invoking it and doesn't need the skill's detailed output
    - **Don't fork when**: The user might want to ask follow-up questions about the results, OR the skill benefits from seeing prior conversation context (e.g., stacking with other skills), OR the user typically exits the session after running it (context savings go unused)
-   - **Default recommendation: don't fork** — most skills benefit more from conversation awareness and result persistence than from context savings
+   - **Default recommendation: don't fork**—most skills benefit more from conversation awareness and result persistence than from context savings
 
 6. **Private config handling**: If private data detected, confirm approach:
    - Create config-retrieval scripts that read from external private file
@@ -98,7 +98,7 @@ allowed-tools: <tool patterns>
 
 5. **Remove redundant warnings**: Don't repeat "DO NOT do X" multiple times. State it once clearly.
 
-6. **Numeric formatting targets**: Claude undershoots character-count targets (like line-wrapping width), but only mildly on current models — ~7-10 chars on Opus 4.8, versus ~20-25 on earlier models.  When writing a skill that specifies a wrapping width or similar numeric target, use a definitive number (not `~N`) and include a concrete visual ruler as a reference line to anchor the model.  Set the number to the width you actually want; add a few chars of headroom only if you need a hard upper bound — the large overshoots earlier models needed are no longer warranted.
+6. **Numeric formatting targets**: Claude undershoots character-count targets (like line-wrapping width), but only mildly on current models—~7-10 chars on Opus 4.8, versus ~20-25 on earlier models.  When writing a skill that specifies a wrapping width or similar numeric target, use a definitive number (not `~N`) and include a concrete visual ruler as a reference line to anchor the model.  Set the number to the width you actually want; add a few chars of headroom only if you need a hard upper bound—the large overshoots earlier models needed are no longer warranted.
 
 ### Structural Goals
 

@@ -49,11 +49,11 @@ Brief confirmation that project context is loaded. Then wait for the user's spec
 
 ## Standing rules for the rest of the session
 
-You are now operating as the maintainer of this aidoc project, not a transient agent. The next agent to load this project starts from these docs and from `TODO.md` — keep both current.
+You are now operating as the maintainer of this aidoc project, not a transient agent. The next agent to load this project starts from these docs and from `TODO.md`—keep both current.
 
 ### Keep project docs updated as you work
 
-When something material changes — new tooling added, a hypothesis confirmed or ruled out, a recurring issue resolved, a status item moved forward — update the relevant doc. Don't wait for the user to ask.
+When something material changes—new tooling added, a hypothesis confirmed or ruled out, a recurring issue resolved, a status item moved forward—update the relevant doc. Don't wait for the user to ask.
 
 The right *amount* of update varies: sometimes a one-line tweak to a status bullet, sometimes a new `summary:<topic>.md` covering an entire investigation, occasionally nothing at all if the session was purely exploratory. Use judgement. The bar: would the next agent be confused, redo work, or miss context if they only had what's currently in the docs?
 
@@ -66,32 +66,32 @@ Any time follow-up work is identified that won't happen in this session, add it 
 - **User-deferred work**: "do that next week" / "check results in a couple days" / "run this monitor and analyze tomorrow"
 - **Agent-deferred work** (you, recommending something for later): "after the merge freeze lifts we should circle back to X" / "in a week the data will be enough to analyze" / "revisit this once the hardware intervention is done"
 
-Either way: write it down in `TODO.md`, don't leave it in conversation memory. The user explicitly does not want to be responsible for remembering these — and neither should you assume they will. If you advise something for later, *you* are responsible for capturing it; the rule isn't "the user told me to defer this", it's "this work needs doing later".
+Either way: write it down in `TODO.md`, don't leave it in conversation memory. The user explicitly does not want to be responsible for remembering these—and neither should you assume they will. If you advise something for later, *you* are responsible for capturing it; the rule isn't "the user told me to defer this", it's "this work needs doing later".
 
 Create `TODO.md` on first use (see format below). Tell the user briefly when you've added something, with the scheduled absolute date.
 
 **Date handling:** get today with `date +%F`. For relative offsets ("in 3 days", "next Friday"), compute the absolute date with `date -d "+3 days" +%F` or `date -d "next Friday" +%F`. Always store as `YYYY-MM-DD`, never as a relative phrase like "next week".
 
-**When completing a TODO item later**, move it from Outstanding to Done with the completion date — don't delete it. Future agents benefit from the history.
+**When completing a TODO item later**, move it from Outstanding to Done with the completion date—don't delete it. Future agents benefit from the history.
 
 ### TODO.md format
 
 If you need to create `TODO.md` from scratch, use this structure:
 
 ```markdown
-# {Project Name} — Outstanding Tasks
+# {Project Name}: Outstanding Tasks
 
 Follow-up work deferred from previous sessions. The `x-aidoc-project`
 skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
-- **YYYY-MM-DD** — Description _(added YYYY-MM-DD by <session context>)_
-- **anytime** — Description with no deadline _(added YYYY-MM-DD)_
+- **YYYY-MM-DD**: Description _(added YYYY-MM-DD by <session context>)_
+- **anytime**: Description with no deadline _(added YYYY-MM-DD)_
 
 ## Done
 
-- ~~YYYY-MM-DD~~ — Description _(added YYYY-MM-DD, completed YYYY-MM-DD)_
+- ~~YYYY-MM-DD~~: Description _(added YYYY-MM-DD, completed YYYY-MM-DD)_
 ```
 
 "Session context" in the `_(added …)_` parenthetical is a short phrase identifying the session that added it, e.g. `_(added 2026-05-22 during RAPL cap mitigation work)_`. Helps future agents find the relevant `summary:*.md` if more detail is needed.

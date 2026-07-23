@@ -13,7 +13,7 @@ You are assessing the current state of a Jira ticket to determine what's been do
 
 **Ticket argument**: $ARGUMENTS (if just a number, prepend "CLASS-")
 
-**Scripts available** — all live in this skill's `scripts/` directory.  Because
+**Scripts available**—all live in this skill's `scripts/` directory.  Because
 that directory is **not on `$PATH`**, every script below must be called with its
 full absolute path:
 `/home/buddy/.claude/skills/x-assess-ticket/scripts/<script-name>`
@@ -36,7 +36,7 @@ Test jira CLI access:
 If this fails with authentication errors, inform user to check their Jira credentials and stop.
 
 ### 1b. Begin Development (transition ticket)
-If the ticket status from step 1 is **"On Deck"**, transition it to "In Progress" and set Development Owner — replicating the "Begin Development" Jira automation:
+If the ticket status from step 1 is **"On Deck"**, transition it to "In Progress" and set Development Owner—replicating the "Begin Development" Jira automation:
 ```bash
 jira issue move $TICKET "In Progress"
 ```
@@ -44,7 +44,7 @@ jira issue move $TICKET "In Progress"
 account_id=$(/home/buddy/.claude/skills/x-assess-ticket/scripts/ticket-config account-id)
 /home/buddy/.claude/skills/x-assess-ticket/scripts/jira-set-user-field $TICKET customfield_10157 "$account_id"
 ```
-If the move or edit fails, warn the user but continue with the assessment — these are non-blocking.
+If the move or edit fails, warn the user but continue with the assessment—these are non-blocking.
 
 If the ticket is already "In Progress" or any other status, skip this step.
 
@@ -181,7 +181,7 @@ date -d "6 hours ago" '+%-m/%-d/%Y'
 
 **Fallback (if not found in last 20 rows):**
 1. Call `mcp__google-sheets__read_range` with range `OpenItems!A2:J500`
-2. Find the row whose Job column (I) matches the ticket number — note the ID from column A
+2. Find the row whose Job column (I) matches the ticket number—note the ID from column A
 3. Read `RawData!A{N-100}:A{N}` and search for that ID to get the actual RawData row number
 4. Read that row's full data from RawData
 

@@ -22,7 +22,7 @@ You are onboarding a Jira ticket into the user's task management systems.
 - Offering help with the ticket after setup
 
 ### REQUIRED (you MUST do ALL of these):
-0. Get ticket info and ask for timer name (only user prompt — do this FIRST)
+0. Get ticket info and ask for timer name (only user prompt—do this FIRST)
 1. Pre-flight validation
 2. Jira setup (assign, set dev owner, transition)
 3. Google Sheets job creation (RawJobs)

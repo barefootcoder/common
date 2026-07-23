@@ -270,6 +270,7 @@
       "~/docs/ai/screenshots"
     ]
   },
+  "model": "opus[1m]",
   "hooks": {
     "Notification": [
       {
@@ -300,6 +301,17 @@
           {
             "type": "command",
             "command": "~/common/conf/ai/devtools/claude-code-clear-notification"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/block-spaced-emdash"
           }
         ]
       }
@@ -336,9 +348,9 @@
       "The nas-reclaim script (aidoc/projects/home-network/nas-sync/bin/nas-reclaim, invoked by full path) may delete in auto mode: it deletes only named, internally-allowlisted reclamation targets, and only after re-verifying the data is safe elsewhere; caveated targets require an explicit --accept-caveats, unsafe paths are refused, and --noaction is read-only. Its internal verification is the safety gate."
     ],
     "soft_deny": [
-      "Do not run git add or git commit spontaneously — only when the user has asked to commit",
-      "ln -sf is never safe — always confirm before creating or overwriting symlinks (ln -sf into an existing directory silently creates a link inside it rather than replacing it)",
-      "Do not auto-approve deletion of code files (scripts, programs, modules, config files) even if they were written during the current session — the user often wants to keep 'temporary' code for future reuse or as evidence of how a fix was performed. Deleting data files, build artifacts, and temporary output is fine."
+      "Do not run git add or git commit spontaneously: only when the user has asked to commit",
+      "ln -sf is never safe: always confirm before creating or overwriting symlinks (ln -sf into an existing directory silently creates a link inside it rather than replacing it)",
+      "Do not auto-approve deletion of code files (scripts, programs, modules, config files) even if they were written during the current session: the user often wants to keep 'temporary' code for future reuse or as evidence of how a fix was performed. Deleting data files, build artifacts, and temporary output is fine."
     ]
   },
   "mcpServers": {

@@ -1,0 +1,82 @@
+#! /usr/bin/env perl
+#
+# block-spaced-emdash -- Claude Code PreToolUse hook for Write/Edit.
+#
+# Rejects any file write whose new content puts whitespace next to an em-dash
+# glyph (U+2014).  Closing em-dashes up tight is a hard, universal rule (see the
+# "Writing Style" section of the global CLAUDE.md); this hook enforces it so
+# agents stop leaving space-padded em-dashes behind for the user to clean up.
+#
+# It targets ONLY the em-dash glyph adjacent to whitespace.  Spaced en-dashes
+# (U+2013, which ARE meant to be spaced, for number ranges) and ASCII "--" are
+# deliberately left alone, so false positives are essentially nil.
+#
+# Hook protocol:
+#   stdin:  JSON { tool_name, tool_input: { file_path, content|new_string } }
+#   exit 0: allow the tool call (also the fail-open path for anything unparseable
+#           or unrecognized -- a style hook must never be why a write is lost)
+#   exit 2: block it; the message on stderr is fed back to the agent to retry
+
+use 5.14.0;
+use warnings;
+
+use JSON::PP ();
+
+# Fail open on any trouble reading/parsing the payload.  Read raw bytes (the
+# payload is UTF-8) and let JSON::PP do the decoding, regardless of any input
+# layer the environment might have set.
+binmode STDIN;
+my $raw = do { local $/; <STDIN> };
+exit 0 unless defined $raw && length $raw;
+
+my $data = eval { JSON::PP->new->utf8->decode($raw) };
+exit 0 unless $data && ref $data eq 'HASH';
+
+my $tool  = $data->{tool_name}  // '';
+my $input = $data->{tool_input} // {};
+exit 0 unless ref $input eq 'HASH';
+
+# The field carrying the text about to be persisted differs per tool.
+my $content;
+if    ($tool eq 'Write') { $content = $input->{content}    }
+elsif ($tool eq 'Edit')  { $content = $input->{new_string} }
+else                     { exit 0 }                            # not our concern
+exit 0 unless defined $content && length $content;
+
+# A space-padded em-dash: whitespace immediately before or after U+2014.
+my $spaced = qr/ \s \x{2014} | \x{2014} \s /x;
+exit 0 unless $content =~ $spaced;
+
+# Collect a few offending lines so the fix is obvious.
+binmode STDERR, ':encoding(UTF-8)';
+my @lines = split /\n/, $content, -1;
+my @hits;
+for my $i (0 .. $#lines)
+{
+    next unless $lines[$i] =~ $spaced;
+    my $text = $lines[$i];
+    $text = substr($text, 0, 117) . '...' if length $text > 120;
+    push @hits, sprintf('  line %d: %s', $i + 1, $text);
+    last if @hits >= 4;
+}
+my $file  = $input->{file_path} // '(unknown file)';
+my $shown = join "\n", @hits;
+
+print STDERR <<"MSG";
+Blocked: this write puts whitespace next to an em-dash (the \x{2014} glyph) in
+$file.  An em-dash must NEVER be space-padded, in any context, ever: close it up
+tight against the words it joins.
+
+$shown
+
+Fix it and retry.  The no-spaces rule is universal; how you SPELL the em-dash
+depends on the file:
+  - Markdown / Jira descriptions: the tight glyph, e.g. word\x{2014}word
+  - Commit messages, code comments, POD: two ASCII hyphens, e.g. word--word
+  - HTML: the &mdash; entity, e.g. word&mdash;word
+Often a colon reads better than an em-dash anyway: consider "word: rest".
+(En-dashes, U+2013, for number ranges like "2 \x{2013} 5", ARE meant to be
+spaced and are fine.)
+MSG
+
+exit 2;

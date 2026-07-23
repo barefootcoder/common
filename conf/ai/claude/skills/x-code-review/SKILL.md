@@ -23,7 +23,7 @@ the problem being solved (ticket references, design notes, etc.).
    deleted files, skip binary files). This provides surrounding context the diff
    alone can't show.
 4. **Related tests**: Search for test files that correspond to changed files.
-   Read them even if they weren't part of the commit — missing test updates are
+   Read them even if they weren't part of the commit—missing test updates are
    a finding.
 5. **Additional context**: If `$ARGUMENTS` contains a ticket reference, use
    available tools to gather ticket details. If it contains descriptive text,
@@ -32,7 +32,7 @@ the problem being solved (ticket references, design notes, etc.).
 ## Review Criteria
 
 Evaluate the commit against each of these. If a category has no findings, say so
-briefly and move on — don't pad.
+briefly and move on—don't pad.
 
 ### 1. Problem-Solution Fit
 Does the code actually solve what the commit message (and any provided context)
@@ -104,12 +104,12 @@ explicitly requests it.
 ### Verdict
 
 <One of:>
-- **Ship it** — No significant issues found.
-- **Nitpicks only** — Minor suggestions, nothing blocking.
-- **Needs changes** — Issues that should be addressed before merging.
-- **Rethink approach** — Fundamental concerns with the approach taken.
+- **Ship it**: No significant issues found.
+- **Nitpicks only**: Minor suggestions, nothing blocking.
+- **Needs changes**: Issues that should be addressed before merging.
+- **Rethink approach**: Fundamental concerns with the approach taken.
 
-<Brief justification — 1-3 sentences.>
+<Brief justification: 1-3 sentences.>
 ```
 
 ## Constraints
