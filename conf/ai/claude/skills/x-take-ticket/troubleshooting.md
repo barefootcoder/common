@@ -59,6 +59,19 @@ jira issue view TICKET --raw | jq '.fields | keys'
 - Development Owner: `customfield_10157`
 - Product Owner: `customfield_10072`
 
+### `--custom` Silently Ignores The Field
+**Problem**: `jira issue edit --custom customfield_10157=...` reports
+`✓ Issue updated` but warns `"Some custom fields are not configured and will
+be ignored."`, and the field is unchanged.
+
+**Cause**: `--custom` keys are *name-derived*, not field IDs: lowercase the
+field name and replace spaces with hyphens. So `Development Owner` becomes
+`development-owner`; the raw `customfield_10157` is rejected as
+"not configured".
+
+**Solution**: Use the name-derived key. Note this only gets you as far as the
+next problem for user-type fields: see below.
+
 ### Development Owner Update Fails
 The `jira` CLI `--custom` flag does not support user-type fields
 ([jira-cli#758](https://github.com/ankitpokhrel/jira-cli/issues/758)).
