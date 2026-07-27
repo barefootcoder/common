@@ -16,8 +16,9 @@ currency automatic (P3), then watch it (P5); space reclaim (P2) is a low-urgency
 quick win gated on P1 verification; Graymoor (P6/P7) is blocked until it is on
 the network.
 
-Legend: **[DONE]** **[TODO]** **[BLOCKED]** -- status as of **2026-06-25**
-(Phase 3 complete; per-step *Reading* lines below still dated 2026-06-19).
+Legend: **[DONE]** **[TODO]** **[BLOCKED]** -- status as of **2026-07-25**
+(Phase 3 complete; P1a, P1b, and P2-pre confirmed complete by `whats-next` probe
+on that date. Remaining per-step *Reading* lines are dated 2026-06-19).
 
 ---
 
@@ -28,13 +29,13 @@ toolchain, tidy the old evidence dir. Done in the session that created this file
 
 ---
 
-## Phase 1 -- Complete the Nakama dataset  [TODO]
+## Phase 1 -- Complete the Nakama dataset  [TODO: only P1c remains]
 
 **Goal:** Nakama holds a full, current copy of every share, so B2 (Phase 4) then
 captures everything. Constructive (copy-only), no approval needed. Unblocks
 Phase 2.
 
-### P1a -- backup/snapshots -> Nakama  [TODO]
+### P1a -- backup/snapshots -> Nakama  [DONE 2026-07-25]
 - **Step:** transfer `/export/backup/snapshots/` (Haven) to
   `nakama:/share/backup/snapshots/`. Prefer initiating detached on the source
   box (Haven or Avalir, both hold it via Syncthing).
@@ -43,13 +44,17 @@ Phase 2.
   of Haven.
 - **Reading 2026-06-19:** Haven 72G, Nakama 18G -> **~54G gap**. Largest bits:
   `config` 26G, `screen-buflog` 24G, `nas-xfer` 9.8G.
+- **Reading 2026-07-25:** Haven 71G, Nakama 71G: gap closed. Phase 3's live
+  receive-only Syncthing peer carried this the rest of the way, so no manual
+  transfer was needed.
 
-### P1b -- backup/git + backup/proj -> Nakama  [TODO]
+### P1b -- backup/git + backup/proj -> Nakama  [DONE 2026-07-25]
 - **Step:** copy `/export/backup/git` (~58M) and `/export/backup/proj` (~2M) to
   Nakama.
 - **Probe:** presence + nonzero size of `/share/CACHEDEV1_DATA/backup/{git,proj}`.
 - **Reading 2026-06-19:** absent from Nakama (its `backup/` has install,
   browser-sessions, snapshots, music, local, sandbox-repo only).
+- **Reading 2026-07-25:** both present on Nakama (again, courtesy of Phase 3).
 
 ### P1c -- personal top-up  [TODO, low priority]
 - **Step:** close the real `personal` delta to Nakama (thunderbird ~95M, ai
@@ -71,13 +76,16 @@ approval required. **Gated on Phase 1 verification** for anything that overlaps
 Low urgency (Haven has 519G free). **All deletes below run through
 `nas-reclaim` (P2-pre), not raw `rm`.**
 
-### P2-pre -- build & allowlist `nas-reclaim`  [TODO]
+### P2-pre -- build & allowlist `nas-reclaim`  [DONE 2026-06-20]
 - Prerequisite for executing *any* deletion in auto/background mode (the safety
   classifier blocks raw `rm`). The verified-deletion tool from README "Verified
   deletion": allowlisted targets only, re-verifies at delete time, `--noaction`
   first, logs everything. Until it exists, Phase 2 deletes can only be done by
   the user by hand.
 - **Probe:** `bin/nas-reclaim` exists and is executable.
+- **Reading 2026-07-25:** built, self-tested, and allowlisted by absolute path in
+  `conf/ai/claude/settings.json` (see README "Verified deletion"). P2a/P2b are now
+  gated only on the user's approval, not on tooling.
 
 ### P2a -- delete `/export/synology-sync_hist` (Haven, ~12G)  [TODO]
 - Verified deletable (only 336M of music `.stversions` were ever missing from

@@ -1,0 +1,176 @@
+#!/usr/bin/env perl
+
+# Quantify the duplication between the top-level shares in b2:barefoot-common
+# and their counterparts under barefoot-common/nakama/.  Reads a listing made by:
+#
+#     rclone lsf -R --format sp --separator '|' b2:barefoot-common > bucket.lsf
+#
+# Deliberately dependency-free (core modules only) so it runs under system perl
+# on any box, including over a bare ssh with no perlbrew environment.
+
+use 5.14.0;
+use warnings;
+use autodie ':all';
+
+my $detail = 0;
+my @only_shares;
+while (@ARGV and $ARGV[0] =~ /^--/)
+{
+	my $arg = shift;
+	if    ($arg eq '--detail') { $detail = 1                  }
+	elsif ($arg eq '--share')  { push @only_shares, shift     }
+	else                       { die("unrecognized switch: $arg") }
+}
+my $listing = shift or die("usage: b2-dup-report [--detail] [--share NAME] <lsf-file>\n");
+my %wanted = map { $_ => 1 } @only_shares;
+
+# Pass 1: what lives at the top level, and what lives under nakama/?
+my (%top, %nak);
+open(my $IN, $listing);
+while (<$IN>)
+{
+	chomp;
+	my ($size, $path) = split(/\|/, $_, 2);
+	next unless defined $path and length $path;
+	# rclone lsf emits directory entries too, with a size of -1; skip them so
+	# they neither distort byte totals nor masquerade as files to compare.
+	next if $size == -1 or $path =~ m{/$};
+	if ($path =~ m{^nakama/([^/]+)/})
+	{
+		$nak{$1}{bytes} += $size; ++$nak{$1}{count};
+	}
+	elsif ($path =~ m{^([^/]+)/})
+	{
+		$top{$1}{bytes} += $size; ++$top{$1}{count};
+	}
+	else
+	{
+		$top{'(bucket root)'}{bytes} += $size; ++$top{'(bucket root)'}{count};
+	}
+}
+close($IN);
+
+say "=== top level of barefoot-common ===";
+report_totals(\%top);
+say "";
+say "=== under barefoot-common/nakama/ ===";
+report_totals(\%nak);
+
+# The overlap is what this report exists for: a share present in both places.
+my @overlap = sort grep { $nak{$_} and $_ ne 'nakama' } keys %top;
+@overlap = grep { $wanted{$_} } @overlap if %wanted;
+unless (@overlap)
+{
+	say "\nno overlapping shares found -- nothing duplicated";
+	exit 0;
+}
+say "";
+say "=== overlap: <share>/ vs nakama/<share>/ ===";
+say "(compared by relative path; 'same size' is a strong dup signal, not a checksum)";
+
+# Pass 2: compare relative paths, but only for the overlapping shares, to keep
+# the in-memory maps as small as we can get away with.
+my %is_overlap = map { $_ => 1 } @overlap;
+my (%t_size, %n_size);
+open($IN, $listing);
+while (<$IN>)
+{
+	chomp;
+	my ($size, $path) = split(/\|/, $_, 2);
+	next unless defined $path and length $path;
+	# rclone lsf emits directory entries too, with a size of -1; skip them so
+	# they neither distort byte totals nor masquerade as files to compare.
+	next if $size == -1 or $path =~ m{/$};
+	if ($path =~ m{^nakama/([^/]+)/(.+)$})
+	{
+		$n_size{$1}{$2} = $size if $is_overlap{$1};
+	}
+	elsif ($path =~ m{^([^/]+)/(.+)$})
+	{
+		$t_size{$1}{$2} = $size if $is_overlap{$1};
+	}
+}
+close($IN);
+
+my %grand;
+foreach my $share (@overlap)
+{
+	my $t = $t_size{$share} || {};
+	my $n = $n_size{$share} || {};
+	my (%tally, @detail);
+	foreach my $rel (keys %$t)
+	{
+		if (not exists $n->{$rel})
+		{
+			$tally{only_top}{bytes} += $t->{$rel}; ++$tally{only_top}{count};
+		}
+		elsif ($n->{$rel} == $t->{$rel})
+		{
+			# Same relative path, same size, in both places: the reclaimable case.
+			$tally{same}{bytes} += $t->{$rel}; ++$tally{same}{count};
+		}
+		else
+		{
+			$tally{differ}{bytes} += $t->{$rel}; ++$tally{differ}{count};
+			push @detail, "  DIFFER $rel  top=$t->{$rel} nakama=$n->{$rel}" if $detail;
+		}
+	}
+	foreach my $rel (keys %$n)
+	{
+		next if exists $t->{$rel};
+		$tally{only_nak}{bytes} += $n->{$rel}; ++$tally{only_nak}{count};
+	}
+
+	printf "\n%s:\n", $share;
+	say foreach @detail;
+	foreach my $k (qw< same differ only_top only_nak >)
+	{
+		printf "  %-22s %6s objects  %10s\n", label($k),
+				$tally{$k}{count} // 0, hr($tally{$k}{bytes} // 0);
+		$grand{$k}{bytes} += $tally{$k}{bytes} // 0;
+		$grand{$k}{count} += $tally{$k}{count} // 0;
+	}
+}
+
+say "";
+say "=== totals across overlapping shares ===";
+foreach my $k (qw< same differ only_top only_nak >)
+{
+	printf "  %-22s %6s objects  %10s\n", label($k),
+			$grand{$k}{count} // 0, hr($grand{$k}{bytes} // 0);
+}
+printf "\nreclaimable by dropping one copy of the identical set: %s\n", hr($grand{same}{bytes} // 0);
+
+
+sub label
+{
+	my %l = (
+		same     => 'identical (dup)',
+		differ   => 'same path, diff size',
+		only_top => 'only top-level',
+		only_nak => 'only under nakama/',
+	);
+	return $l{$_[0]};
+}
+
+sub report_totals
+{
+	my ($h) = @_;
+	my ($sum_bytes, $sum_count) = (0, 0);
+	foreach my $k (sort { $h->{$b}{bytes} <=> $h->{$a}{bytes} } keys %$h)
+	{
+		printf "  %-16s %8s objects  %10s\n", $k, $h->{$k}{count}, hr($h->{$k}{bytes});
+		$sum_bytes += $h->{$k}{bytes};
+		$sum_count += $h->{$k}{count};
+	}
+	printf "  %-16s %8s objects  %10s\n", 'TOTAL', $sum_count, hr($sum_bytes);
+}
+
+sub hr
+{
+	my ($n) = @_;
+	my @unit = qw< B K M G T P >;
+	my $i = 0;
+	while ($n >= 1024 and $i < $#unit) { $n /= 1024; ++$i }
+	return $i ? sprintf("%.1f%s", $n, $unit[$i]) : sprintf("%d%s", $n, $unit[$i]);
+}

@@ -18,12 +18,22 @@ survived. The keys to your Backblaze B2 backup live on Haven.
   - **`barefoot-encrypted`** — credentials and sensitive material, client-side
     encrypted with rclone-crypt. Useless without the passphrase.
   - **`barefoot-caemlyn`** — legacy CloudBerry config, ignore.
-- The two recovery secrets live in `/export/personal/Dropbox/sensitive/`,
-  Syncthing-replicated to Haven before evacuation:
-  - `backup/backblaze-b2.keys` — B2 application keys (cleartext). Use the
-    **`QNAP-NAS`** entry (key #4).
-  - `b2-crypt.passphrase` — crypt passphrase (cleartext). Has both `password`
-    and `password2` (filename salt).
+- The two recovery secrets live **inside the age-encrypted vault** at
+  `/export/personal/crypt/`, Syncthing-replicated to Haven
+  (they used to sit in plaintext under `/export/personal/Dropbox/sensitive/`,
+  which no longer exists). Opening the vault needs the **vault
+  passphrase**; see step 0. Inside it:
+  - `backup/backblaze-b2.keys`: B2 application keys. Use the **`QNAP-NAS`**
+    entry (key #4).
+  - `b2-crypt.passphrase`: crypt passphrase. Has both `password` and
+    `password2` (filename salt).
+- **⚠ Circular-dependency warning.** The vault reaches B2 only *inside*
+  `barefoot-common/personal/crypt/`, i.e. the same bucket whose access key is
+  itself stored in the vault. So B2 cannot bootstrap your recovery: you need a
+  surviving `/export/personal/` copy (Haven, per the plan) **plus** the vault
+  passphrase. If no machine survives, B2 is unreachable. `crypt/README.md`
+  explicitly warns against exactly this arrangement; tracked in nas-sync
+  `TODO.md`.
 
 ---
 
@@ -31,14 +41,32 @@ survived. The keys to your Backblaze B2 backup live on Haven.
 
 ### 0. Get the secrets off Haven
 
-On Haven (or whichever machine survived with a `/export/personal/` copy):
+On Haven (or whichever machine survived with a `/export/personal/` copy).
+
+> **CORRECTED 2026-07-25.** This step used to say to `cat
+> ~/docs/Dropbox/sensitive/backup/backblaze-b2.keys`. **That plaintext tree no
+> longer exists** (the crypt-vault migration encrypted it and removed it from the
+> live cluster), so the old instructions failed at the very first step of
+> recovery. The secrets now live inside the age-encrypted vault, and you need the
+> **vault passphrase** to get at them:
 
 ```bash
-cat ~/docs/Dropbox/sensitive/backup/backblaze-b2.keys
-cat ~/docs/Dropbox/sensitive/b2-crypt.passphrase
+cd ~/docs/crypt                  # ~/docs is a symlink to /export/personal
+./crypt open                     # prompts for the passphrase, decrypts to /dev/shm,
+                                 # and drops you in a subshell in the decrypted dir
+# then, inside that subshell:
+cat backup/backblaze-b2.keys     # B2 application keys; use the QNAP-NAS entry (key #4)
+cat b2-crypt.passphrase          # the rclone-crypt passphrase (password + password2)
+exit                             # re-encrypts if changed and wipes the tmpfs
 ```
 
-(`~/docs` is a symlink to `/export/personal`; both paths work.)
+If `./crypt` itself is missing, age will do it by hand (see
+`/export/personal/crypt/README.md`):
+
+```bash
+sudo apt install age
+age -d <vault-file> | tar -xz
+```
 
 Copy these to the replacement machine via the most convenient channel
 (scp over Tailscale if Haven is online, USB stick, secure paste, etc.).
@@ -165,11 +193,20 @@ sudo systemctl restart ssh
 ### 4. Sanity checks after recovery
 
 ```bash
-# Did personal land safely?
-ls /export/personal/Dropbox/sensitive/backup/    # should show backblaze-b2.keys
+# Did personal land safely?  (NOT Dropbox/sensitive/ -- see note below)
+ls /export/personal/crypt/                      # the age-encrypted sensitive vault
 gpg --list-secret-keys                          # GPG keys back
 ssh -T git@github.com                           # GitHub still trusts your key
 ```
+
+> **Note (corrected 2026-07-25):** this check used to look for
+> `/export/personal/Dropbox/sensitive/backup/backblaze-b2.keys`. That plaintext
+> tree was **deliberately removed** from the live cluster by the crypt-vault
+> migration (home-network `summary:automox-deflect-and-crypt-vault.md`); its
+> contents now live age-encrypted in `personal/crypt/`, and the B2 copy is the
+> encrypted `b2-crypt:personal-dropbox-sensitive`. So its *absence* after a
+> restore is correct, and looking for it would only mislead you mid-disaster.
+> The B2 keys themselves come from step 1, before you have any of this.
 
 ---
 

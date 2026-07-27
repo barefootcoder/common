@@ -180,12 +180,37 @@ layered on top:
   (`archive` ~1.1TB, `homes` ~156G, `sync_hist` ~510G). B2 is cheap and the
   whole point is total recoverability if the house is gone or the single NAS
   drive dies with its data.
-- **Never delete from B2.** Implement as `rclone sync` against buckets whose B2
-  lifecycle keeps **all versions** (so the live view mirrors Nakama and stays
-  clean, but every superseded/deleted file is retained and recoverable), rather
-  than naive `rclone copy` which accumulates duplicates on every rename. (The
+- **Never delete from B2.** Implement against buckets whose B2 lifecycle keeps
+  **all versions**, so every superseded/deleted file stays recoverable. (The
   user acknowledges "never delete" may become untenable at some scale; revisit
   then.)
+  - **Mode is per share, not global (decided 2026-07-26, D9 in
+    [b2-consolidation-plan.md](b2-consolidation-plan.md)).** The churning shares
+    (`music`, `personal`, `proj`, `rpg`, `work`, `camera`, `backup`) use `rclone
+    sync`, because a live view that mirrors Nakama is what makes a DR restore
+    correct: `copy` would resurrect every deleted file and both halves of every
+    rename, including deliberately purged sensitive data. The accumulate-by-nature
+    or frozen shares (`sync_hist`, `archive`, `homes`, `incrementals`) use `rclone
+    copy`, which also makes intentionally B2-only content safe without excludes.
+  - Under `sync`, deletions become **hidden versions** rather than real deletions,
+    which is how invariant #3 is honored. **Corollary: never run
+    `cleanup-hidden` against a bucket or share root** -- it would purge exactly
+    that safety net. See the warning in `b2-dedup-verification.md`.
+  - **EXCEPTION GRANTED 2026-07-25 (by the user, explicitly).** The fire-evac
+    backups left large volumes genuinely duplicated inside `barefoot-common`
+    (~561G SHA1-proven between `<share>/` and `nakama/<share>/`, plus the whole
+    55.5G `zadash/camera-bak` prefix), and reclaiming it necessarily means
+    deleting from B2. Authorized **subject to the three-case standard of proof and
+    the two-phase mechanism** in
+    [b2-dedup-verification.md](b2-dedup-verification.md): every deletion needs a
+    *named survivor whose content is hash-proven*, deletions run hide-first, and
+    the irreversible version purge happens only after a **30-day soak**. Deleting
+    anything on size-or-name evidence alone remains forbidden. Case B
+    (missing-hash pairs, ~180G) is deferred, not authorized.
+    Consolidation plan: [b2-consolidation-plan.md](b2-consolidation-plan.md).
+  - Note that a plain `rclone delete` against these buckets only *hides* files
+    (`hard_delete` is off), so versions persist and keep billing. Deleting to
+    save money therefore requires an explicit, irreversible version purge.
 - **Cadence:** no less often than daily for shares that actually change. Deep
   archival rarely changes *at all*, so the only question is the cost of the
   change-scan: if scanning `archive` for changes is cheap (it is metadata-only),
@@ -338,6 +363,8 @@ low-stakes -- but edit the `bin/` copy and re-copy if you do change one.
 ## Pointers
 
 - Roadmap and current next-actions: [roadmap.md](roadmap.md), [TODO.md](TODO.md)
+- B2 duplicate pruning, and the proof standard it requires:
+  [b2-dedup-verification.md](b2-dedup-verification.md)
 - Historical inventory snapshots: [reference/](reference/)
 - Disaster recovery from B2: home-network `fire-evac-recovery.md`
 - Syncthing troubleshooting: home-network `syncthing-troubleshooting.md`

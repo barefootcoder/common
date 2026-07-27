@@ -1,0 +1,262 @@
+#!/usr/bin/env perl
+
+# Three-way reconciliation for one share: Nakama (the truth) vs the two places it
+# may live in B2 (top-level <share>/ and the legacy nakama/<share>/).  Answers the
+# question the Phase-4 sync forces on us: for every path, is it on Nakama, and if
+# not, is it something we must keep?
+#
+# Inputs:
+#   --nakama <file>   "size|relpath" per file, from .b2-audit/<share>.inv on the NAS
+#   --b2 <file>       "sha1|size|path" from:
+#                       rclone lsf -R --format hsp --separator '|' --hash SHA-1 b2:barefoot-common
+#
+# Memory stays flat regardless of share size: every record is tagged, streamed
+# through an external sort so identical relative paths land adjacent, then grouped
+# in a single pass.  (archive alone is ~6.5M records, well past what a hash holds
+# on a box with a few GB free.)
+#
+# Core modules only, so it runs under system perl anywhere.
+
+use 5.14.0;
+use warnings;
+use autodie ':all';
+
+my $SEP = "\x01";					# cannot occur in a path, so grouping is exact
+
+my ($share, $nakama_file, $b2_file, $detail_out, $sample);
+while (@ARGV and $ARGV[0] =~ /^--/)
+{
+	my $arg = shift;
+	if    ($arg eq '--share')      { $share       = shift }
+	elsif ($arg eq '--nakama')     { $nakama_file = shift }
+	elsif ($arg eq '--b2')         { $b2_file     = shift }
+	elsif ($arg eq '--detail-out') { $detail_out  = shift }
+	elsif ($arg eq '--sample')     { $sample      = shift }
+	else                           { die("unrecognized switch: $arg") }
+}
+die("usage: b2-reconcile --share NAME --b2 <hash-lsf> [--nakama <inv>] [--detail-out FILE] [--sample N]\n")
+		unless $share and $b2_file;
+$sample //= 0;
+
+# Tagged records go out to sort; grouping is all we need, so a plain lexical sort
+# of whole lines suffices (identical paths always land together).
+my $tmp = ($ENV{TMPDIR} || '/var/tmp') . "/b2-reconcile-$share-$$";
+# LC_ALL=C is REQUIRED, not tidiness.  Locale-aware collation ignores punctuation
+# and control characters at the primary level, so "<path>\x01K" and "<path>\x01N"
+# can end up separated by an unrelated "<path>-other\x01T" -- which silently splits
+# one file's records into two groups and reports it as BOTH absent-from-B2 and
+# absent-from-Nakama.  Byte-order sorting keeps identical paths adjacent.
+open(my $SORT, "| LC_ALL=C sort -T " . ($ENV{TMPDIR} || '/var/tmp') . " > $tmp");
+
+# Sizes of everything on Nakama, regardless of path.  A file renamed or moved on
+# the cluster shows up as an orphan at its OLD B2 path, which looks alarming but is
+# harmless; if its byte count still exists somewhere on Nakama, a rename is the far
+# likelier explanation than a loss.  Cheap to collect in the pass we already make.
+my %nakama_size;
+if ($nakama_file)
+{
+	open(my $N, $nakama_file);
+	while (<$N>)
+	{
+		chomp;
+		my ($size, $rel) = split(/\|/, $_, 2);
+		next unless defined $rel and length $rel;
+		++$nakama_size{$size};
+		print $SORT join($SEP, $rel, 'N', $size, ''), "\n";
+	}
+	close($N);
+}
+
+open(my $B, $b2_file);
+while (<$B>)
+{
+	chomp;
+	my ($hash, $size, $path) = split(/\|/, $_, 3);
+	next unless defined $path and length $path;
+	next if $size eq '-1' or $path =~ m{/$};		# rclone lists dirs too
+	my $tag;
+	if    ($path =~ s{^\Qnakama/$share/\E}{}) { $tag = 'K' }
+	elsif ($path =~ s{^\Q$share/\E}{})        { $tag = 'T' }
+	else                                      { next      }
+	print $SORT join($SEP, $path, $tag, $size, $hash), "\n";
+}
+close($B);
+close($SORT);
+
+open(my $DETAIL, '>', $detail_out) if $detail_out;
+
+my %tally;
+my @shown;
+open(my $IN, $tmp);
+my ($cur, @group);
+while (<$IN>)
+{
+	chomp;
+	my ($rel, $tag, $size, $hash) = split(/\Q$SEP\E/, $_, 4);
+	# Guard against the collation trap above: byte-sorted input can only ever
+	# stay level or move forward.  Going backwards means grouping is broken and
+	# every number this script prints would be wrong.
+	die("sort order violated ('$rel' after '$cur'): grouping is unreliable, check LC_ALL\n")
+			if defined $cur and $rel lt $cur;
+	if (defined $cur and $rel ne $cur)
+	{
+		classify($cur, \@group);
+		@group = ();
+	}
+	$cur = $rel;
+	push @group, { tag => $tag, size => $size, hash => $hash };
+}
+classify($cur, \@group) if defined $cur;
+close($IN);
+unlink($tmp);
+close($DETAIL) if $DETAIL;
+
+report();
+
+
+# Decide what a single relative path needs, given which of the three places hold it.
+sub classify
+{
+	my ($rel, $group) = @_;
+	my (%have);
+	foreach my $e (@$group)
+	{
+		# A duplicate tag should be impossible; if it happens, keep the first.
+		$have{$e->{tag}} //= $e;
+	}
+	my ($n, $t, $k) = @have{qw< N T K >};
+
+	my $cruft = is_cruft($rel);
+	my $class;
+
+	if ($n and $t and $k)     { $class = 'dup_delete_nakama'  }
+	elsif ($n and $t)         { $class = 'ok_in_place'        }
+	elsif ($n and $k)         { $class = 'move_to_toplevel'   }
+	elsif ($n)                { $class = 'upload_from_nakama' }
+	elsif ($t and $k)         { $class = $cruft ? 'cruft' : 'orphan_both'     }
+	elsif ($t)                { $class = $cruft ? 'cruft' : 'orphan_toplevel' }
+	else                      { $class = $cruft ? 'cruft' : 'orphan_nakama'   }
+
+	# Bytes are attributed to the copy we would act on, so the totals answer
+	# "how much does this decision move/free?"
+	# Fall through to whichever copy actually exists: cruft in particular can be
+	# present under nakama/ only, in which case there is no $t and no $n.
+	my $bytes = $class eq 'dup_delete_nakama' ? $k->{size}
+			  : $class eq 'move_to_toplevel'  ? $k->{size}
+			  : $class eq 'orphan_nakama'     ? $k->{size}
+			  : $class eq 'orphan_both'       ? ($t->{size} + $k->{size})
+			  : defined $t                    ? $t->{size}
+			  : defined $k                    ? $k->{size}
+			  :                                 $n->{size};
+	++$tally{$class}{count};
+	$tally{$class}{bytes} += $bytes;
+
+	# Split the triage classes by whether the bytes still exist on Nakama under
+	# some other name.  This is what separates "we reorganized" from "B2 is the
+	# last copy", and it is the crux of the triage decision.
+	my $verdict = '';
+	if ($class =~ /^orphan_/ and $nakama_file)
+	{
+		my $sz = $t ? $t->{size} : $k->{size};
+		$verdict = $nakama_size{$sz} ? 'renamed_likely' : 'absent_from_nakama';
+		++$tally{"~$verdict"}{count};
+		$tally{"~$verdict"}{bytes} += $bytes;
+	}
+
+	# Where both B2 copies exist, record whether SHA1 actually proves them equal:
+	# this is what the deletion standard of proof needs, and size equality is not it.
+	if ($t and $k)
+	{
+		my $verdict = (hashish($t->{hash}) and hashish($k->{hash}))
+				? ($t->{hash} eq $k->{hash} ? 'hash_same' : 'hash_differ')
+				: 'hash_unknown';
+		++$tally{"_$verdict"}{count};
+		$tally{"_$verdict"}{bytes} += $k->{size};
+		if ($verdict ne 'hash_same' and @shown < $sample)
+		{
+			push @shown, sprintf("  %-11s %s (top=%s/%s nakama=%s/%s)",
+					$verdict, $rel, $t->{size}, short($t->{hash}),
+					$k->{size}, short($k->{hash}));
+		}
+	}
+
+	print $DETAIL join("\t", $class, $verdict, $bytes, $rel), "\n" if $DETAIL;
+}
+
+sub hashish { defined $_[0] and $_[0] =~ /^[0-9a-f]{40}$/ }
+sub short   { my $h = shift; hashish($h) ? substr($h, 0, 8) : '(none)' }
+
+sub is_cruft
+{
+	my ($rel) = @_;
+	return 1 if $rel =~ m{(^|/)\.sync/};			# Resilio/BTSync metadata
+	return 1 if $rel =~ m{(^|/)\.bzEmpty$};			# Backblaze dir placeholder
+	return 1 if $rel =~ /\.sync-conflict-/;			# Syncthing conflict cruft
+	return 1 if $rel =~ m{(^|/)\@eaDir/};			# Synology thumbnails
+	return 1 if $rel =~ m{(^|/)(\@Recycle|\@Recently-Snapshot|\.\@__thumb)/};
+	return 0;
+}
+
+sub report
+{
+	my @order = qw<
+		ok_in_place upload_from_nakama move_to_toplevel dup_delete_nakama
+		orphan_toplevel orphan_nakama orphan_both cruft
+	>;
+	my %desc = (
+		ok_in_place        => 'already correct (Nakama + top-level)',
+		upload_from_nakama => 'on Nakama, absent from B2: sync uploads',
+		move_to_toplevel   => 'on Nakama, only in nakama/: move or upload',
+		dup_delete_nakama  => 'in both B2 places: delete nakama/ copy',
+		orphan_toplevel    => 'NOT on Nakama, only top-level: TRIAGE',
+		orphan_nakama      => 'NOT on Nakama, only nakama/: TRIAGE',
+		orphan_both        => 'NOT on Nakama, in both: TRIAGE',
+		cruft              => 'cruft (.sync/.bzEmpty/conflicts): abandon',
+	);
+
+	say "=== reconcile: $share ===";
+	printf "%-20s %10s %12s   %s\n", 'CLASS', 'FILES', 'BYTES', 'MEANING';
+	foreach my $c (@order)
+	{
+		next unless $tally{$c};
+		printf "%-20s %10d %12s   %s\n", $c, $tally{$c}{count},
+				hr($tally{$c}{bytes}), $desc{$c};
+	}
+
+	say "";
+	say "SHA1 verification where both B2 copies exist:";
+	foreach my $v (qw< hash_same hash_differ hash_unknown >)
+	{
+		my $e = $tally{"_$v"} or next;
+		printf "  %-13s %10d files %12s\n", $v, $e->{count}, hr($e->{bytes});
+	}
+	my $same = $tally{_hash_same} ? $tally{_hash_same}{bytes} : 0;
+	printf "\nSHA1-PROVEN reclaimable from nakama/%s: %s\n", $share, hr($same);
+
+	if ($tally{'~renamed_likely'} or $tally{'~absent_from_nakama'})
+	{
+		say "\nTriage breakdown (orphans, by whether the bytes survive on Nakama):";
+		foreach my $s (qw< renamed_likely absent_from_nakama >)
+		{
+			my $e = $tally{"~$s"} or next;
+			my $note = $s eq 'renamed_likely'
+					? 'size matches something on Nakama: reorganized, safe to abandon'
+					: '** no size match on Nakama: B2 may be the last copy **';
+			printf "  %-19s %8d files %10s   %s\n", $s, $e->{count}, hr($e->{bytes}), $note;
+		}
+	}
+	if (@shown)
+	{
+		say "\nsample of non-matching pairs:";
+		say foreach @shown;
+	}
+}
+
+sub hr
+{
+	my ($n) = @_;
+	my @unit = qw< B K M G T P >;
+	my $i = 0;
+	while ($n >= 1024 and $i < $#unit) { $n /= 1024; ++$i }
+	return $i ? sprintf("%.1f%s", $n, $unit[$i]) : sprintf("%dB", $n);
+}

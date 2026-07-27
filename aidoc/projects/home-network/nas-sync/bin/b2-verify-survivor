@@ -1,0 +1,199 @@
+#!/usr/bin/env perl
+
+# Case C verifier (see b2-dedup-verification.md): prove, by SHA1, that every object
+# under a B2 prefix we intend to delete has a surviving twin somewhere ELSE in the
+# bucket.  Cross-share duplication is otherwise only evidenced by size+basename,
+# which is a heuristic and explicitly not good enough to delete on.
+#
+# The survivor must be a path that Nakama actually holds, because Nakama is the
+# authority and the only thing the Phase-4 sync will keep re-uploading.  So the
+# chain proved here is:
+#
+#     victim (B2, under --victim-prefix)
+#       -- same SHA1 -->  survivor (B2, at a path Nakama also has)
+#
+# Usage:
+#   b2-verify-survivor --victim-prefix avalir/ \
+#       --b2 barefoot-common-hash.lsf \
+#       --nakama-inv 'nakama-*.inv' \
+#       [--detail-out FILE] [--sample N]
+#
+# Three bounded passes rather than one big hash, so memory stays modest even though
+# the bucket is ~6.8M objects and Nakama ~7.3M files.
+# Core modules only, so it runs under system perl over a bare ssh.
+
+use 5.14.0;
+use warnings;
+use autodie ':all';
+
+my ($victim_prefix, $b2_file, $inv_glob, $detail_out);
+my $sample = 5;
+while (@ARGV and $ARGV[0] =~ /^--/)
+{
+	my $arg = shift;
+	if    ($arg eq '--victim-prefix') { $victim_prefix = shift }
+	elsif ($arg eq '--b2')            { $b2_file       = shift }
+	elsif ($arg eq '--nakama-inv')    { $inv_glob      = shift }
+	elsif ($arg eq '--detail-out')    { $detail_out    = shift }
+	elsif ($arg eq '--sample')        { $sample        = shift }
+	else                              { die("unrecognized switch: $arg") }
+}
+die("usage: b2-verify-survivor --victim-prefix P --b2 FILE --nakama-inv GLOB [--detail-out F]\n")
+		unless $victim_prefix and $b2_file and $inv_glob;
+$victim_prefix .= '/' unless $victim_prefix =~ m{/$};
+
+# ---------------------------------------------------------------- pass 0: victims
+my (@victim, %victim_key);
+open(my $B, $b2_file);
+while (<$B>)
+{
+	chomp;
+	my ($hash, $size, $path) = split(/\|/, $_, 3);
+	next unless defined $path and length $path;
+	next if $size eq '-1' or $path =~ m{/$};
+	next unless index($path, $victim_prefix) == 0;
+	next if is_cruft($path);
+	my ($base) = $path =~ m{([^/]+)$};
+	next unless defined $base;
+	push @victim, { path => $path, hash => $hash, size => $size, base => $base };
+	$victim_key{"$size|$base"} = 1;
+}
+close($B);
+die("no objects found under '$victim_prefix'\n") unless @victim;
+printf STDERR "victims under %s: %d objects (%s)\n",
+		$victim_prefix, scalar @victim, hr(sum_of('size', \@victim));
+
+# ------------------------------------------- pass 1: candidate survivors on Nakama
+# Only keep Nakama entries whose size|basename could match a victim: that keeps this
+# index small (tens of thousands) instead of indexing all ~7.3M Nakama files.
+my %cand;
+foreach my $inv (glob($inv_glob))
+{
+	my ($share) = $inv =~ /nakama-([A-Za-z_0-9]+)\.inv$/ or next;
+	open(my $N, $inv);
+	while (<$N>)
+	{
+		chomp;
+		my ($size, $rel) = split(/\|/, $_, 2);
+		next unless defined $rel and length $rel;
+		my ($base) = $rel =~ m{([^/]+)$};
+		next unless defined $base and $victim_key{"$size|$base"};
+		# The B2 path for a Nakama file is simply <share>/<relative path>.
+		my $b2_path = "$share/$rel";
+		# A survivor must live OUTSIDE the prefix we are about to delete.  Without
+		# this, an object trivially "proves" itself (or a sibling that is equally
+		# doomed) and the whole check becomes a no-op -- which bites the moment the
+		# victim prefix is a share that also has a Nakama inventory.
+		next if index($b2_path, $victim_prefix) == 0;
+		push @{ $cand{"$size|$base"} }, $b2_path;
+	}
+	close($N);
+}
+printf STDERR "candidate survivor keys matched on Nakama: %d\n", scalar keys %cand;
+
+# -------------------------------------------- pass 2: SHA1s of the candidate paths
+my %want;
+foreach my $v (@victim)
+{
+	foreach my $p (@{ $cand{"$v->{size}|$v->{base}"} || [] })
+	{
+		$want{$p} = undef;
+	}
+}
+open($B, $b2_file);
+while (<$B>)
+{
+	chomp;
+	my ($hash, $size, $path) = split(/\|/, $_, 3);
+	next unless defined $path and length $path;
+	next if $size eq '-1' or $path =~ m{/$};
+	$want{$path} = $hash if exists $want{$path};
+}
+close($B);
+my $in_b2 = grep { defined } values %want;
+printf STDERR "candidate survivor paths: %d (%d present in B2)\n", scalar keys %want, $in_b2;
+
+# --------------------------------------------------------------------- classify
+open(my $DETAIL, '>', $detail_out) if $detail_out;
+my (%tally, @shown);
+foreach my $v (@victim)
+{
+	my ($class, $survivor) = ('unproven_no_candidate', '');
+
+	if (not hashish($v->{hash}))
+	{
+		# Missing-hash victims are Case B, not Case C: they cannot be proved here
+		# at all, and the user has deferred them.
+		$class = 'case_b_no_victim_hash';
+	}
+	else
+	{
+		my @cands = @{ $cand{"$v->{size}|$v->{base}"} || [] };
+		if (@cands)
+		{
+			$class = 'unproven_survivor_absent';
+			foreach my $p (@cands)
+			{
+				my $h = $want{$p};
+				next unless defined $h;
+				if (not hashish($h))    { $class = 'unproven_survivor_unhashed' unless $class eq 'proven'; next }
+				if ($h eq $v->{hash})   { $class = 'proven'; $survivor = $p; last }
+				$class = 'unproven_hash_mismatch' unless $class eq 'proven';
+			}
+		}
+	}
+
+	++$tally{$class}{count};
+	$tally{$class}{bytes} += $v->{size};
+	push @shown, sprintf("  %-26s %s", $class, $v->{path})
+			if $class ne 'proven' and @shown < $sample;
+	print $DETAIL join("\t", $class, $v->{size}, $v->{path}, $survivor), "\n" if $DETAIL;
+}
+close($DETAIL) if $DETAIL;
+
+say "=== Case C survivor verification: $victim_prefix ===";
+printf "%-28s %9s %12s\n", 'CLASS', 'FILES', 'BYTES';
+foreach my $c (sort { ($tally{$b}{bytes} || 0) <=> ($tally{$a}{bytes} || 0) } keys %tally)
+{
+	printf "%-28s %9d %12s\n", $c, $tally{$c}{count}, hr($tally{$c}{bytes});
+}
+my $proven = $tally{proven} || { count => 0, bytes => 0 };
+printf "\nSHA1-PROVEN deletable: %d objects, %s\n", $proven->{count}, hr($proven->{bytes});
+printf "NOT deletable:         %d objects, %s\n",
+		scalar(@victim) - $proven->{count},
+		hr(sum_of('size', \@victim) - $proven->{bytes});
+if (@shown)
+{
+	say "\nsample of NOT-proven objects:";
+	say foreach @shown;
+}
+say "\n(detail written to $detail_out)" if $detail_out;
+
+
+sub hashish { defined $_[0] and $_[0] =~ /^[0-9a-f]{40}$/ }
+
+sub sum_of
+{
+	my ($field, $list) = @_;
+	my $t = 0;
+	$t += $_->{$field} foreach @$list;
+	return $t;
+}
+
+sub is_cruft
+{
+	my ($p) = @_;
+	return 1 if $p =~ m{(^|/)\.bzEmpty$};
+	return 1 if $p =~ m{(^|/)\.sync/};
+	return 1 if $p =~ m{(^|/)(\@Recycle|\@Recently-Snapshot|\.\@__thumb|\@eaDir)/};
+	return 0;
+}
+
+sub hr
+{
+	my ($n) = @_;
+	my @unit = qw< B K M G T P >;
+	my $i = 0;
+	while ($n >= 1024 and $i < $#unit) { $n /= 1024; ++$i }
+	return $i ? sprintf("%.1f%s", $n, $unit[$i]) : sprintf("%dB", $n);
+}
