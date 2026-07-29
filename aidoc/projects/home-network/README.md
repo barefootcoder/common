@@ -466,6 +466,26 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **Haven notification popups silently dead for 31 hours; guard reworked into a
+  self-heal (2026-07-29):** Avalir was blinking but no zenity alert fired on
+  Haven. Cause: an alert popup created 2026-07-27 18:35 never got its
+  always-on-top/all-workspaces pinning, so it sat **invisible** on a non-current
+  workspace (marco unmaps those) while still matching the crontab's
+  `xdotool search --name URGENT` don't-stack guard, which short-circuited the
+  check every minute thereafter. **The fingerprint is an `URGENT` window with an
+  empty `_NET_WM_STATE`**; one `xprop` identifies a recurrence instantly. The
+  pinning lost a race only tens of milliseconds wide (`wmctrl` sees only
+  `_NET_CLIENT_LIST`, which lags the raw X tree `xdotool` walks) on a night when
+  zenity took 2.9 s merely to exec against a hardcoded `sleep 1`; nothing was
+  logged because `PerlX::bash` does not die on nonzero exit without `-e`, and
+  `wmctrl -i -r` returns 0 even for a dead window id. Fixed in
+  `bin/monitor-notifications`: the guard moved out of the crontab into the script
+  where it **re-pins an existing alert every tick** (so invisibility lasts <=60 s),
+  the window is awaited via the WM client list instead of a fixed sleep, and
+  pinning is applied **by window id** and **verified** with retries (a latent
+  first-match bug also fixed: `wmctrl -r <title>` hits only the first match while
+  `xdotool search` hits all). Full post-mortem, reusable diagnostics, and the
+  testing traps: `summary:claude-notify-system.md`.
 - **Avalir xdg-desktop-portal 7 GB swap blowup traced to a marco respawn loop
   (2026-06-23):** A low-memory episode showed `xdg-desktop-portal` (PID 3867,
   ~200-day uptime) holding **~7 GB of swap** -- a process the user had never seen

@@ -5,6 +5,20 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Drop the pointless `sudo -H -u buddy -i` from Haven's notification
+  cron line in `conf/crontab/haven.cron`. The crontab is already buddy's, so the
+  `sudo` re-becomes the user it already is; the `-i` then spawns a **login tcsh**,
+  which runs the full login sequence and emits a `stty: 'standard input':
+  Inappropriate ioctl for device` error plus a **fortune** on every single tick
+  (observed directly while debugging). That is 1440 wasted login shells and
+  fortunes a day on a box whose crashes are load-triggered, all discarded to
+  `/dev/null`. Verify `launch-perl monitor-notifications avalir` works bare from
+  cron first (it should: `launch-perl` exists precisely to build its own
+  environment, and the notification path needs only `$HOME` plus the `DISPLAY`
+  fallback the script sets itself), then simplify the line. Low risk and easily
+  reverted, but confirm a popup still fires afterward before walking away.
+  _(added 2026-07-29 during the notification-popup self-heal work)_
+
 - **anytime** — Fix the quin npm global prefix in provisioning so `npx`/`ccusage`
   work on a freshly built quin. Two independent gaps hit 2026-07-07 running
   `ccusage blocks` on quin-i-05db6a89fd70b2354: (1) the `bin/ccusage` wrapper

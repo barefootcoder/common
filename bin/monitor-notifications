@@ -11,20 +11,52 @@ opts <<'-';
 
 $ENV{DISPLAY} //= ':0.0';
 
+# Title of the cross-host alert popup, and the handle everything finds it by.
+const my $ALERT_TITLE => 'URGENT';
+
 my $remote_host = shift;
 
 
 if ($remote_host)
 {
-	if ( bash \string => ssh => $remote_host, $ME => '-q' )
+	# Keep this once-a-minute check inside its cron slot: a hung ssh would let
+	# the next tick start a second run, and two alerts up at once is a mess we
+	# only tolerate because the pinning below now works by window id.
+	my @ssh_opts = qw(
+			-o BatchMode=yes
+			-o ConnectTimeout=5
+			-o ServerAliveInterval=4
+			-o ServerAliveCountMax=2
+	);
+
+	# An alert already up is both our don't-stack guard (this test used to live
+	# in `conf/crontab/haven.cron` as an `xdotool search ... ||` prefix) and our
+	# self-heal hook: re-pin it on every tick.  An alert that loses its pinning
+	# sits invisible on whatever workspace you have left, yet still trips the
+	# guard--which was silently killing every notification.
+	if ( my @up = alert_windows() )
 	{
-		my $title = 'URGENT';
+		foreach my $win (@up)
+		{
+			pin_window($win) or warn "$ME: cannot pin alert window $win\n";
+		}
+	}
+	elsif ( bash \string => ssh => @ssh_opts, $remote_host, $ME => '-q' )
+	{
 		my $message = 'Your attention is needed on ' . ucfirst $remote_host . '.';
-		bash zenity => '--warning', '--title', $title, '--width', 250,
+		bash zenity => '--warning', '--title', $ALERT_TITLE, '--width', 250,
 				'--text', shq(qq|<span foreground="red" size="x-large"><b>$message</b></span>|), '&';
-		sleep 1;
-		bash xdotool => search => '--name', $title, windowmove => 1550, 50;
-		bash wmctrl => -r => $title, -b => 'add,above,sticky';
+		if ( my $win = await_alert_window() )
+		{
+			# Position only on creation, never on the self-heal path, so nudging
+			# the alert aside to read what is under it survives the next tick.
+			bash xdotool => windowmove => $win, 1550, 50;
+			pin_window($win) or warn "$ME: cannot pin new alert window $win\n";
+		}
+		else
+		{
+			warn "$ME: alert window never appeared\n";
+		}
 	}
 }
 else
@@ -166,4 +198,63 @@ sub notify_enabled_hosts
 	my @hosts = sort grep { !/^\./ } readdir $dh;
 	closedir $dh;
 	return @hosts;
+}
+
+
+# --- helpers for the cross-host alert popup --------------------------------
+
+# Window ids (hex, the form `wmctrl -i` wants) of every alert popup now up.  We
+# read the WM's client list rather than the raw X tree that `xdotool search`
+# walks: a window the WM has not adopted yet cannot be pinned, so counting it
+# here would only make us skip a tick for nothing.
+sub alert_windows
+{
+	my @ids;
+	foreach ( capture(qw(wmctrl -l)) )
+	{
+		# id, desktop, client machine, then the title (which may contain spaces)
+		my ($id, undef, undef, $title) = split ' ', $_, 4;
+		push @ids, $id if defined $title and $title eq $ALERT_TITLE;
+	}
+	return @ids;
+}
+
+# Wait for the WM to adopt the alert we just launched, instead of guessing at a
+# sleep.  `wmctrl` only sees windows in `_NET_CLIENT_LIST`, which lags the raw X
+# tree by ~10ms idle and considerably more under load; the fixed `sleep 1` this
+# replaces left only a process-spawn of margin, and duly lost the race once.
+# Returns the window id, or undef if it never showed.
+sub await_alert_window
+{
+	my $deadline = time + 10;
+	while ( time <= $deadline )
+	{
+		my ($win) = alert_windows();
+		return $win if $win;
+		select undef, undef, undef, 0.1;
+	}
+	return undef;
+}
+
+# Pin alert: always-on-top *and* present on every workspace.  Verifying is the
+# whole point--`wmctrl` exits 0 even for a window ID that no longer exists, so
+# status tells us nothing, and reading the state back is the only real check.
+sub pin_window
+{
+	my ($win) = @_;
+	foreach ( 1 .. 5 )
+	{
+		return 1 if pinned($win);
+		bash wmctrl => -i => -r => $win, -b => 'add,above,sticky';
+		select undef, undef, undef, 0.2;
+	}
+	return pinned($win);
+}
+
+# Are both the always-on-top and the all-workspaces bits actually set?
+sub pinned
+{
+	my ($win) = @_;
+	my $state = join ' ', capture(xprop => -id => $win, '_NET_WM_STATE');
+	return $state =~ /_NET_WM_STATE_ABOVE/ && $state =~ /_NET_WM_STATE_STICKY/;
 }
