@@ -1,32 +1,29 @@
 
 ## Language Selection
-When you have a choice of language for a script, helper, or glue code that will
-live in my repos, pick by this preference order.  This is about what I want to
-read and own in my codebase, not about what's easiest for you to write.
+For a script, helper, or glue code that will live in my repos, pick by this
+order.  This is about what I want to read and own, not what's easiest for you
+to write.
 
-1. **Perl** -- my first choice and primary language.  Elegant when written well,
-   and the language I read most fluently.  Default here unless there's a real
-   reason not to.
-2. **Bash** -- a solid second.  Ugly, but I read it easily.  Good for orchestration
-   and glue.
-3. **JavaScript** -- acceptable.  I read it only so-so, but well enough to get by.
-4. **Specialty languages for specialty problems** -- Ruby, Rust, Go, etc. are fine
-   *when the problem is genuinely a much better fit for them* and the resulting code
-   is substantially simpler than it would be in Perl/bash.  I may not read them
-   well, but past a certain point that simplicity is worth more than my fluency.
-   Don't reach for them for general problems that Perl or bash handle fine.
-5. **DSLs where they're the right tool** -- I'm fluent in SQL and the Excel/Google
-   Sheets formula language.  Use them when they're genuinely the right choice; they
-   just rarely are for a general-purpose problem.
-6. **Java** -- hideous.  Avoid unless absolutely necessary.
-7. **Python** -- anathema.  Do NOT use it, ever, for anything that lands in my repos
-   -- not helpers, not glue, not "you'll never have to maintain it" throwaway code.
-   This is a hard rule, not a mild preference: checking in Python leaves me feeling
-   slimy even when I never wrote it and never run it directly.  It is not a
-   capability gap (Python would probably give you *less* trouble) -- which is rather
-   the point.  When something needs JSON/data munging, reach for Perl with core
-   modules (e.g. `JSON::PP`, core since 5.14, so no CPAN or launch-perl needed)
-   or bash plus standard tools.
+1. **Perl**: my primary language and the one I read most fluently.  Default
+   here unless there's a real reason not to.
+2. **Bash**: ugly, but I read it easily.  Good for orchestration and glue.
+3. **JavaScript**: acceptable; I read it only so-so, but well enough.
+4. **Specialty languages for specialty problems**: Ruby, Rust, Go, etc. are
+   fine *when the problem genuinely fits them much better* and the result is
+   substantially simpler than Perl/bash would be.  Past a certain point that
+   simplicity outweighs my fluency.  Don't reach for them for general problems
+   Perl or bash handle fine.
+5. **DSLs where they're the right tool**: I'm fluent in SQL and the
+   Excel/Sheets formula language; they're just rarely right for a
+   general-purpose problem.
+6. **Java**: hideous.  Avoid unless absolutely necessary.
+7. **Python**: anathema.  Do NOT use it, ever, for anything landing in my
+   repos: not helpers, not glue, not "you'll never have to maintain it"
+   throwaway code.  This is a hard rule, not a mild preference.  It is not a
+   capability gap (Python would probably give you *less* trouble)—which is
+   rather the point.  For JSON/data munging reach for Perl with core modules
+   (`JSON::PP` is core since 5.14, so no CPAN or `launch-perl` needed) or bash
+   plus standard tools.
 
 Before introducing any language not already used in the relevant repo, confirm
 with me first.
@@ -73,15 +70,12 @@ with me first.
   en dash (`–`, a distinct, shorter glyph) is for number-to-number ranges and
   DOES take a space on each side, e.g. `2 – 5` or `Mon – Fri`.  Don't conflate
   it with the em dash.
-
-## Asking Questions (AskUserQuestion)
-Before calling AskUserQuestion, always summarize your findings and the context
-for the question in normal response text first.  Never let the dialog be the
-only communication in a turn: the question UI has a known rendering bug where
-it can cover or truncate the text immediately preceding it, and option
-descriptions are too cramped to carry full context on their own.  A short
-prose recap right before the dialog means that even when the rendering
-glitches, at worst one line is lost instead of the whole explanation.
+- **The auto-memory index is a trap.**  Claude Code's built-in prompt shows the
+  `MEMORY.md` pointer template with a space-padded em dash between the link and
+  the hook text.  Follow it literally and the `block-spaced-emdash` hook will
+  reject your write.  Nothing parses that line (`MEMORY.md` is loaded as raw
+  text, not scanned), so the separator is cosmetic: use a colon instead, as in
+  `- [Title](file.md): one-line hook`.
 
 ## Command Safety Convention
 When running scripts that support dry-run/no-action modes, **always place the
@@ -124,12 +118,14 @@ is actually corrupt.
 - **Do NOT commit unless the user has explicitly asked for a commit.**
   An ask for a code *change* is NOT an ask for a *commit*, even an
   obvious or small one—and even "yes, do X" in response to a proposed
-  change does not extend to "and commit it".  When work is done, summarize
-  what you did and ASK whether to commit; and if so, whether as a
-  standalone commit or folded into a recent one.  The user relies on that
-  pause to say "oh, but also include X", "fold this into the last commit
-  instead", or "one more thing first".  Do not invoke `/x-commit` on your
-  own initiative even if a commit feels like the natural next step.
+  change does not extend to "and commit it".  Never invoke `/x-commit` on
+  your own initiative, however natural a commit feels as the next step.
+- **And do not raise the subject either.**  When work is done, summarize
+  what you did and stop: no "shall I commit this?", no "want me to fold
+  this into the last commit?", no noting that the tree is dirty.  The user
+  tracks commit timing themselves and is reviewing several AI commits a day
+  by hand; being nudged toward one every single turn is pure friction.  See
+  the "Don't campaign for commits" section of the `buddy` output style.
 - **Once the user HAS asked for a commit, always go through `/x-commit`.**
   Never run `git commit` directly.  Do not follow the default system
   commit template: `/x-commit`'s formatting rules, attribution block,
@@ -179,20 +175,13 @@ this only bites when *you* send a shell command.
 - **"My tickets" interpretation**: When user says "my tickets", this means "any ticket with a development owner of me" (not just assignee)
 
 ## EC2 Instance Tracking
+`~/work/ec2-instances/instances.yaml` records every EC2 instance I currently
+have launched; its `README.md` has the full format.  Keep it in sync:
 
-A tracking file at `~/work/ec2-instances/instances.yaml` records all EC2
-instances currently launched by this user.  See the `README.md` in that
-directory for full format details.
-
-**When you launch an EC2 instance** (via `ec2-launch-instance`, `preqa-launch`,
-the quin launch process, etc.), add an entry to `instances.yaml` with at minimum
-the `id`, `host_class`, and `launched` date.  Include `ticket` and `purpose`
-when known.
-
-**When you terminate an EC2 instance** (via `ec2-kill-instance`), remove its
-entry from `instances.yaml`.
-
-**When choosing an instance for testing**, consult `instances.yaml` to find an
-existing instance that matches the needed host class and purpose, rather than
-launching a new one unnecessarily.
+- **On launch** (`ec2-launch-instance`, `preqa-launch`, the quin process, ...):
+  add an entry with at least `id`, `host_class`, and `launched` date, plus
+  `ticket` and `purpose` when known.
+- **On terminate** (`ec2-kill-instance`): remove the entry.
+- **When you need an instance to test on**: check the file for an existing one
+  matching the host class and purpose before launching a new one.
 
