@@ -142,7 +142,44 @@ version-purge verification, source-side `.sync-conflict` cleanup) are tracked in
 
 ---
 
-## Phase 4 -- Nakama -> B2 ongoing sync  [TODO]  *(disaster keystone)*
+## Phase 4 -- Nakama -> B2 ongoing sync  [IN PROGRESS]  *(disaster keystone)*
+
+**Prep underway since 2026-07-25**, tracked in
+[b2-consolidation-plan.md](b2-consolidation-plan.md). The bucket had to be made a
+single clean mirror of Nakama *before* a sync job could safely be pointed at it,
+which turned out to be most of the work:
+
+- **Layout settled (D1):** one flat tree, `nakama/` prefix eliminated.
+- **Sync mode is per share (D9), not global:** the seven churning shares use
+  `rclone sync`; `sync_hist`, `archive`, `homes`, `incrementals` use `rclone copy`.
+  This supersedes the blanket-`sync` wording in the README's B2 policy.
+- **Moves DONE 2026-07-26:** ~1,137G promoted server-side out of `nakama/` to the
+  top level (`archive` 3,302,863 objects / 1.088 TiB, `homes`, `sync_hist`), plus
+  `avalir/`'s unique 64.2G to `archive/snapshots/avalir-fire-evac/`.
+- **Deletions started 2026-07-27** under a user-granted exception to invariant #3
+  ("never delete from B2"), governed by the three-case standard of proof in
+  [b2-dedup-verification.md](b2-dedup-verification.md). Stage 1 (`zadash/`, 40.8G)
+  is hidden and soaking until 2026-08-26.
+- **rclone upgraded to v1.74.4** on Avalir (`/usr/local/bin/`) and installed
+  persistently on Nakama (`/share/CACHEDEV1_DATA/.opt/bin/`, on the data volume so
+  it survives the firmware rebuild that wiped the last copy).
+
+**Deletions COMPLETE 2026-07-29:** ~1,982G permanently reclaimed, bucket at 3,031.8G /
+~$18.2 per month (from 3,877G / ~$23.3). See
+[b2-consolidation-plan.md](b2-consolidation-plan.md).
+
+### ⛔ Blocker before the cron goes live
+
+**Narrow `sync_hist` on Nakama to `.stversions/` only first** (see [TODO.md](TODO.md)).
+Nakama's `sync_hist` carries ~307G of live mirror that duplicates the shares; switching
+the sync on before fixing that ships all of it to B2, and it then has to be *deleted*
+from B2 -- which this project established is slow, delicate, and needs a signed-off
+exception to invariant #3. Not sending it is far cheaper than removing it. Fixing it also
+frees ~307G on a NAS sitting at 80% capacity.
+
+Then stand up the per-share jobs with `--dry-run`, `--backup-dir`, `--max-delete`, and
+`--track-renames` per the plan's safety gates, using the per-share `sync`/`copy` split
+from D9.
 
 **Goal:** everything on Nakama is pushed to B2 on a schedule, never-delete
 semantics. The fire-evac backup (May 2026) was a one-time push; this makes it

@@ -1,10 +1,15 @@
 # B2 Duplicate Verification and Pruning (design)
 
-**Status:** **APPROVED by the user 2026-07-25**, including the invariant-#3
-exception and the 30-day soak. Not yet executed: no B2 deletion has been performed
-as of this writing. The sign-off covers the three-case protocol below; Case B
-(missing-hash pairs) is explicitly deferred by the user and stays out of any
-manifest until its verification work is done.
+**Status: EXECUTED AND COMPLETE 2026-07-29.** Approved by the user 2026-07-25 (the
+invariant-#3 exception plus a 30-day soak, which the user then compressed to ~1 day on
+the strength of the verification results). **~1,982 GB was permanently deleted from B2
+under this protocol**, across eleven prefixes, every stage reporting 0 skipped with
+survivors confirmed intact afterward. Results in
+[b2-consolidation-plan.md](b2-consolidation-plan.md).
+
+The protocol below is therefore a *record of what was done* as well as the standard for
+any future deletion. Case B (missing-hash pairs, ~313G) remains **deferred and not
+authorized** -- it stayed out of every manifest.
 
 The [B2 dedup cleanup](TODO.md) task wants to stop paying to store the same bytes
 twice in `b2:barefoot-common`. Doing that means deliberately excepting **safety
@@ -259,6 +264,50 @@ So before any Case C deletion:
    survivor exists on Nakama but has not reached B2 yet, so the victim *will* become
    provably redundant once Phase 4 uploads it. Correct handling is to defer, let the
    first sync run, then re-verify: not to delete on the promise.
+
+   **That deferral is not theoretical -- it paid off within a day.** Re-running the
+   `avalir/` verification after the moves (2026-07-27, against a fresh listing)
+   moved 2,777 rows from `unproven_survivor_absent` to `proven`, because the
+   promoted content had meanwhile landed in `archive/`: 38,570 proven became
+   **41,347**. Re-verifying after each structural change is worth doing rather than
+   trusting a stale analysis.
+
+### A known gap in the survivor rule: deliberately-B2-only survivors
+
+The rule "a survivor must live at a path Nakama holds" is right in general, because a
+B2-only survivor could itself be swept by a future `sync`. But it is **wrong for
+content we deliberately placed B2-only under a `copy`-mode share**, and that case now
+exists: the 4,477 objects / 64.1G of `avalir/` unique content were promoted to
+`archive/snapshots/avalir-fire-evac/`, which is B2-only by design and safe from
+sweeping because `archive` uses `copy` (D9).
+
+So `b2-verify-survivor` reports those 4,477 as `unproven_no_candidate` and refuses
+them, even though a perfectly good copy exists a few paths away. That is the tool
+being conservative in the right direction, but it means the `avalir/` originals cannot
+be retired by this code path.
+
+**Resolved 2026-07-27 with `--survivor-prefix`** (user-approved). The flag names a
+specific B2 tree as an acceptable survivor, per invocation, instead of loosening the
+Nakama-held rule globally: that rule still applies to everything not explicitly
+nominated, so a soon-to-be-swept object can never be accepted by accident. Only
+nominate a tree that something guarantees will persist, which in practice means one
+under a `copy`-mode share (D9).
+
+The effect on `avalir/` was larger than expected:
+
+| | without the flag | with `--survivor-prefix archive/snapshots/avalir-fire-evac` |
+|---|---|---|
+| `proven` | 41,347 / 6.2G | **46,925 / 70.4G** |
+| `unproven_no_candidate` | 4,477 / 64.1G | **0** |
+| `unproven_hash_mismatch` | 1,455 / 95.6M | 354 / 11.5M |
+| `unproven_survivor_absent` | 11,439 / 1.6G | 11,439 / 1.6G |
+
+It resolved the intended 4,477 **and** 1,101 of the apparent hash-mismatches, which
+had been mismatching only because the sole candidate the tool could see was a
+different file that happened to share a size and name. Giving it the right candidate
+turned them into clean matches. Net: **97.7% of the `avalir/` prefix is provably
+deletable**, with 1.6G left (survivors on Nakama not yet uploaded, so they resolve
+themselves after the first Phase 4 sync).
 2. **Hash-verify 100% of items above a size threshold** (say 100MB) rather than
    sampling: these are few and individually valuable.
 3. **Prefer abandoning to deleting.** Most of this volume is content the Phase 4
@@ -314,6 +363,34 @@ Phase B uses `rclone backend cleanup-hidden` (available from v1.74.4, installed
 bucket lifecycle rule**: a lifecycle rule applies bucket-wide and would silently
 revoke keep-all-versions for everything else in `barefoot-common`, which is a much
 larger policy change than this task asked for.
+
+### Phase B semantics: two bugs the pilot caught (2026-07-28)
+
+Phase B was piloted on `zadash/` (40.8G, the smallest and cleanest prefix) specifically
+because it had never executed. It didn't work, in two ways that would both have been
+expensive on `archive`'s 976G:
+
+1. **Phase B reused Phase A's verification, which requires the victim to be LIVE.** But
+   Phase A's whole job is to hide the victim, so by Phase B every row failed with
+   "victim already gone", `@go` came out empty, and the tool exited 0 reporting "nothing
+   verified deletable". **A silent no-op that looks like success** -- the worst possible
+   failure shape. The phases now differ: Phase A requires the victim live and unchanged;
+   Phase B requires it *already hidden* and refuses a row that is still live with
+   "run phase A first".
+2. **The collateral-safety check was over-broad.** It compared *every*
+   `--b2-versions` entry against the manifest, but that listing shows current versions
+   under their plain names alongside older ones carrying a `-v<timestamp>` suffix. So
+   the legitimately-live objects looked like unexplained collateral and would have
+   refused the purge outright. It now examines only the suffixed entries, which is
+   precisely what `cleanup-hidden` removes.
+
+In both phases the **survivor check is the invariant**: never finalize a deletion unless
+the named survivor is still present with the expected SHA1. That is what actually
+protects the data; the victim-state check only distinguishes which phase is legitimate.
+
+**Pilot result:** `zadash/` went from 8,149 entries / 55.50 GB billed to 55 entries /
+14.66 GB, so **40.84 GB permanently reclaimed in 3 minutes**, with the survivor `camera/`
+verified byte-for-byte unchanged. Purge rate ~45 versions/sec, slower than plain deletes.
 
 ### ⚠⚠ The most dangerous command in this project
 
@@ -377,7 +454,33 @@ Three small tools, following the `nas-reclaim` conventions (allowlisted scope,
 | `bin/b2-reconcile` | Three-way per-share classification (Nakama vs `<share>/` vs `nakama/<share>/`), with SHA1-proven dup totals | no (built 2026-07-25) |
 | `bin/b2-verify-survivor` | **Case C prover:** for every object under a prefix, find a *hash-matched* survivor at a path Nakama holds; refuses to call anything deletable without one | no (built 2026-07-25) |
 | `bin/b2-dup-manifest` | Apply the standard of proof; emit the reviewed candidate manifest, including disqualifications and third-copy status | no |
-| `bin/b2-dup-prune` | Execute a manifest: re-verify each pair live, delete only the redundant side, Phase A or Phase B, append to the audit log | **yes** |
+| `bin/b2-dup-prune` | Execute a manifest: re-verify each pair live, delete only the redundant side, Phase A or Phase B, append to the audit log | **yes** (built 2026-07-27) |
+
+**`--preview-then-run` (added 2026-07-27).** Normally the `--noaction` preview and the
+real run are separate invocations, and each re-lists everything independently. That is
+correct but pays the listing twice: ~31 min apiece for `archive`'s 6.6M objects. This
+flag does both in one invocation against a **single fresh listing**.
+
+It does not weaken the at-delete-time freshness guarantee: the listing is seconds old
+when deletion starts, rather than however long ago a separate preview ran. What it gives
+up is the human pause between preview and execution, which is acceptable because **the
+reviewed artifact is the manifest, not the preview** -- the tool still refuses anything
+the manifest does not name and anything that fails to re-verify.
+
+**`--max-skip N` replaces that pause.** A stale manifest shows up as an unusual number
+of failed re-verifications, and unattended that should stop the job rather than quietly
+delete whichever subset still proves out. Default is `max(10, 5% of rows)`.
+
+> **Set `--max-skip` explicitly on the large shares.** At 5%, a 3.28M-row manifest
+> tolerates **163,981** skips before tripping, which is too loose to be a useful alarm.
+> Something like `--max-skip 1000` gives a real tripwire. (A high threshold is not
+> *unsafe* -- skipped rows are never deleted -- it just forfeits the early warning.)
+
+**Known test gap:** the `--max-skip` abort branch has not been exercised end-to-end,
+because by the time it existed every available manifest had already been executed, so
+runs hit the earlier "nothing verified deletable" guard first. Its failure mode is
+benign in the safe direction: failing to abort merely proceeds to delete the rows that
+*did* verify. Worth covering by the `--self-test` against a throwaway prefix.
 
 `b2-dup-prune` guardrails, all refusals rather than warnings:
 

@@ -11,6 +11,114 @@ here, not there.**
 
 ## Outstanding
 
+- **2026-08-26 (SOAK ENDS: Phase B purge for `zadash/` AND `avalir/`)** -- Phase A ran
+  on **2026-07-27**, the first deletions under the invariant-#3 exception. Both sets are
+  currently **hidden but retained**, so storage has NOT dropped and both are still
+  reversible until purged.
+
+  | Prefix | Hidden | Manifest | Deliberately left behind |
+  |---|---|---|---|
+  | `zadash/` | 8,094 obj / 40.8G | `zadash.manifest` | 55 obj / 14.7G (26 unhashed survivor, 29 no Nakama-held survivor) |
+  | `avalir/` | 46,925 obj / 70.4G | `avalir-full.manifest` | 11,793 obj / 1.6G (`unproven_survivor_absent`) |
+
+  On or after this date, per prefix:
+  ```
+  b2-dup-prune --noaction --phase B --manifest <d>/<name>.manifest --allow-prefix barefoot-common/<prefix>
+  b2-dup-prune            --phase B --manifest <d>/<name>.manifest --allow-prefix barefoot-common/<prefix>
+  ```
+  Phase B is **irreversible**. It refuses to run if any hidden version under the prefix
+  is absent from the manifest, which is what stops it taking collateral history. Both
+  prefixes had zero superseded versions beforehand, so everything hidden there is ours.
+  Manifests and listings live in `/var/tmp/b2-dedup-20260725/` on Avalir; if that is
+  gone, regenerate per [b2-consolidation-plan.md](b2-consolidation-plan.md) stages 1-2.
+
+  **`avalir/`'s 1.6G remainder resolves itself:** those survivors are on Nakama but not
+  yet uploaded to B2, so re-verifying after the first Phase 4 sync should promote them
+  to `proven`. Don't force them. _(added 2026-07-27)_
+
+- ~~**DONE 2026-07-29**~~ -- Phase B purge of the `nakama/` shares and `zadash/`. The soak
+  was compressed from 30 days to ~1 day by user decision, on the strength of the evidence
+  (0 skipped across all 5,075,372 objects, every survivor verified). **1,694.78G
+  permanently reclaimed**: `nakama/` 1,818.13G -> 164.19G, `zadash/` 55.50G -> 14.66G.
+  Bucket ~$30.1/mo -> ~$19.9/mo. `archive` took 20.3 hours at ~44 versions/sec.
+  A Phase B pilot on `zadash/` first was what caught two bugs that would otherwise have
+  bitten on `archive`: see [b2-dedup-verification.md](b2-dedup-verification.md)
+  "Phase B semantics". _(completed 2026-07-29)_
+
+- **⛔ BLOCKS ROADMAP P4 (the B2 sync cron) -- GOAL: make `sync_hist` be ONE thing** --
+  **Do this BEFORE switching on the Phase 4 sync.** User's reasoning, 2026-07-29: if the
+  cron runs first it ships ~307G of live-mirror duplicates to B2, which then have to be
+  deleted -- and this mini-project established that deleting from B2 is slow, delicate,
+  and requires a signed-off exception to a safety invariant. Cheaper by far to not send
+  it. The user's stated ideal (2026-07-29):
+  `sync_hist` should be *only* version history from syncing, and should live in one place.
+  It currently isn't, and measurement shows why:
+
+  | | `.stversions` (true history) | live mirror of the shares |
+  |---|---|---|
+  | B2 `sync_hist/` | 106,648 files / 270.66G | **1,356,196 files / 618.85G** |
+  | Nakama `sync_hist` | 82,325 files / 202.35G | **306,431 files / 307.69G** |
+
+  **This is structural, not a mistake:** Zadash is a Syncthing peer, so it must hold live
+  copies of each folder, and `.stversions` is a byproduct of having them. The rsync to
+  Nakama carried both. So it cannot be fixed at the source.
+
+  **But neither B2 nor Nakama need mirror it.** Of the live-mirror portion, **343,281
+  files / 263.46G are SHA1-identical to the corresponding share** (`music/`, `personal/`,
+  `backup/`, ...), so both tiers are storing them twice. Plan agreed with the user
+  2026-07-29, to be done later since the saving is modest:
+  1. **Stop it at Nakama, not just B2.** Only `.stversions/` should reach the NAS in the
+     first place -- it is at 80% capacity, so ~307.69G of live mirror there is the more
+     valuable reclaim of the two. That means narrowing the Zadash -> Nakama rsync of
+     `/srv/sync_hist` to the `.stversions` subtrees.
+  2. **Phase 4 config:** sync only `sync_hist/**/.stversions/**`, so B2's `sync_hist/`
+     *is* pure version history by construction.
+  3. **One-time cleanup:** retire the 263.46G already duplicated in B2, and the
+     corresponding live mirror on Nakama, via the usual Case C proof. ~$1.58/mo in B2
+     plus ~307G of NAS headroom.
+
+  **Handle with care:** 1,012,167 files / 204.91G of the live mirror is **not** in any
+  share. That is presumably content deleted from the cluster since Zadash last synced,
+  which makes it arguably the most valuable material in the tree -- the thing
+  `.stversions` is meant to capture but which the live mirror caught instead. Do NOT
+  sweep it as "not in the share". _(added 2026-07-29)_
+
+- **anytime** -- `sync_hist` also still exists in more than one place besides the intended
+  Zadash/Nakama/B2 chain: `archive/synology/sync_hist/` is a legacy copy (45,601 of the
+  stage-4 survivors were found there). Part of the user's "should only live in one place"
+  goal. _(added 2026-07-29)_
+
+- **anytime** -- Phase B purge for **`avalir/`** (46,925 objects / 70.4G hidden
+  2026-07-27, manifest `avalir-full.manifest`). Straightforward: same clean-prefix case as
+  `nakama/`. Worth ~$0.42/mo.
+  ```
+  b2-dup-prune --noaction --phase B --manifest <d>/avalir-full.manifest --allow-prefix barefoot-common/avalir
+  ```
+  _(added 2026-07-29)_
+
+- ~~superseded~~ -- Phase A details for the stage-3 shares, retained for reference: hid
+  **4,104,291 objects / ~1,654G** under `nakama/` on 2026-07-27.
+  Per-share: `archive` 3,279,399 / 976.6G, `sync_hist` 387,818 / 474.0G, `homes`
+  108,282 / 153.9G, `backup` 287,945 / 37.9G, `proj` 35,479 / 881.4M, `personal` 2,790
+  / 6.5G, `work` 2,578 / 4.3G. All reported **0 skipped**. Purge each with its own
+  manifest at `/var/tmp/b2-dedup-20260725/stage3-<share>.manifest`:
+  ```
+  b2-dup-prune --noaction --phase B --manifest <d>/stage3-<share>.manifest --allow-prefix barefoot-common/nakama/<share>
+  ```
+  `nakama/` had **zero** superseded versions beforehand, so everything hidden under it is
+  ours and the purge cannot take collateral history.
+
+  **Budget the time:** deletes run at ~80 objects/sec regardless of parallelism (B2
+  rate-limits; 51/sec at 4 transfers, 79 at 16, 81 at 32). `archive`'s Phase A took just
+  under 12 hours, so expect Phase B to be comparable. Run it detached, not in a session.
+  _(added 2026-07-27)_
+
+- **anytime** -- `nakama/Public`: 4 objects that the dedup protocol correctly refuses,
+  because no top-level `Public/` exists for them to survive against. Per D5 these are an
+  outright delete of machine-generated QNAP IHM telemetry, needing a decision rather than
+  a proof. Trivial, but it is the one thing standing between `nakama/` and being fully
+  retired. _(added 2026-07-27)_
+
 - **anytime (DISASTER-RECOVERY RISK, found 2026-07-25)** -- Break the B2 recovery
   circular dependency. The recovery secrets (B2 keys, crypt passphrase) now live only
   inside `/export/personal/crypt/`, and that vault reaches B2 only
@@ -62,13 +170,57 @@ here, not there.**
   snapshot into a single file: that shrinks Nakama and B2 permanently. Decision D4 in
   [b2-consolidation-plan.md](b2-consolidation-plan.md). _(added 2026-07-25)_
 
-- **anytime** -- Add `--victim-list FILE` to `bin/b2-verify-survivor`. It currently takes
-  a whole `--victim-prefix`, which is right for `avalir/`/`zadash/` but wrong for the
-  ~205G of cross-share duplication *inside* a share: there the victims are only the
-  objects a `b2-reconcile` run classified `orphan_toplevel`, and feeding the whole prefix
-  conflates "legitimately mirrored" with "unique orphan". Feed it the paths from
-  `<share>.detail` instead. Needed before the `sync_hist` 185.88G question (D2) can be
-  answered to the Case C standard. _(added 2026-07-25)_
+- **anytime** -- Add `--survivor-prefix PREFIX` to `bin/b2-verify-survivor`, so a
+  deliberately-B2-only tree can be named as an acceptable survivor. Needed to retire the
+  **4,477 objects / 64.1G** of `avalir/` originals whose copies now live at
+  `archive/snapshots/avalir-fire-evac/`: that tree is B2-only by design and safe from
+  sweeping (D9 puts `archive` on `copy`), but the tool's "survivor must be Nakama-held"
+  rule refuses it, so those rows come back `unproven_no_candidate`. Do NOT loosen the
+  rule globally -- it is what stops a soon-to-be-swept object being accepted as a
+  survivor. See [b2-dedup-verification.md](b2-dedup-verification.md) "A known gap".
+  _(added 2026-07-27)_
+
+- ~~**DONE 2026-07-27**~~ -- `b2-dup-prune --preview-then-run` reuses one fresh listing
+  across the preview and the execution, instead of the `--noaction` pass and the real
+  pass each re-listing independently (~22 min apiece for stage 2's 4.6M objects, ~31 min
+  for stage 3's `archive`). Freshness is preserved, since the listing is seconds old at
+  delete time; the human pause is replaced by `--max-skip N`, which aborts when an
+  unusual number of rows fail re-verification (default `max(10, 5%)`). **Use it for
+  stage 3, and pass `--max-skip` explicitly on the big shares**: the 5% default lets a
+  3.28M-row manifest skip 163,981 before tripping, which is too loose to be an alarm.
+  _(added and completed 2026-07-27)_
+
+- **anytime** -- Add `--self-test` to `b2-dup-prune`, exercising every refusal branch plus
+  a real delete against a throwaway B2 prefix, in the spirit of `nas-reclaim --self-test`.
+  Specifically needed for the **`--max-skip` abort branch, which is currently untested
+  end-to-end**: by the time it was written, every available manifest had already been
+  executed, so test runs hit the earlier "nothing verified deletable" guard first. Its
+  failure mode is benign (failing to abort just proceeds to delete the rows that did
+  verify), but it guards a 1.8T operation and deserves coverage. _(added 2026-07-27)_
+
+- ~~**DONE 2026-07-27**~~ -- `bin/b2-verify-survivor --victim-list FILE` takes an explicit
+  set of bucket-relative victim paths instead of a whole `--victim-prefix`. Needed for
+  stage 4, where the victims are only the objects `b2-reconcile` classified
+  `orphan_toplevel`: feeding the whole `sync_hist/` prefix would treat its
+  legitimately-mirrored objects as deletion candidates alongside the orphans. Feed it the
+  paths from `<share>.detail`. The survivor-cannot-also-be-a-victim rule holds in both
+  modes, and the tool reports when a listed path matches nothing in the bucket (usually a
+  stale list). _(added 2026-07-25, completed 2026-07-27)_
+
+- **2026-08-27 (SOAK ENDS: Phase B for the stage-4 `sync_hist/` orphans)** -- Phase A hid
+  **916,058 objects / 218.3G** of cross-share-duplicated orphans under
+  `b2:barefoot-common/sync_hist/` on **2026-07-28**, verified 0 skipped. `sync_hist` live
+  went 1,462,844 -> 546,786 objects. Purge with:
+  ```
+  b2-dup-prune --noaction --phase B --manifest <d>/stage4.manifest --allow-prefix barefoot-common/sync_hist
+  ```
+  **Unlike `nakama/` and `zadash/`, `sync_hist/` already held ~171G of pre-existing
+  superseded versions before any of this** (see the hidden-version measurement above), so
+  a Phase B here is NOT operating on a clean prefix. `b2-dup-prune` should refuse on that
+  basis -- it requires every hidden version under the prefix to appear in the manifest --
+  which is correct and means this purge needs either a narrower scope or a manifest that
+  accounts for the pre-existing versions. **Do not force it.** Work out the right scoping
+  before the date. _(added 2026-07-28)_
 
 - **anytime** -- Implement `bin/b2-dup-manifest` and `bin/b2-dup-prune` per
   [b2-dedup-verification.md](b2-dedup-verification.md) "Tooling shape", then run the
@@ -187,12 +339,31 @@ reference doc. The follow-ups it surfaced are the items below.
 
 #### Phase 3 follow-ups + Phase 4 prep
 
-- **NEXT** -- B2 deduplication cleanup (real recurring cost). Fire-evac backed up each
-  machine independently, so synced shares sit in B2 twice: `barefoot-common/<share>`
-  (Avalir) + `barefoot-common/nakama/<share>` (Nakama). Mind B2 versioning (hidden
-  versions also bill). Run from Avalir (`b2` remote). **Design + verification standard:
-  [b2-dedup-verification.md](b2-dedup-verification.md)** (written 2026-07-25); it also
-  corrects the original framing of this item, which was wrong in two ways:
+- ~~**DONE 2026-07-29**~~ -- **B2 deduplication cleanup. COMPLETE.**
+  **1,982 GB permanently reclaimed** across eleven prefixes; bucket measured at
+  **3,031.8 GB (5,820,870 entries) = ~$18.2/month**, down from **3,877 GB / ~$23.3/month**
+  at the start (it peaked at ~5,014 GB / ~$30.1 mid-project, because consolidating
+  required promoting ~1,137G of copies before the originals could go).
+  **Net saving ~845 GB / ~$5.1 per month (~$61/year.)**
+
+  | Prefix | Reclaimed | | Prefix | Reclaimed |
+  |---|---|---|---|---|
+  | `nakama/archive` | 976.60G | | `zadash/` | 40.84G |
+  | `nakama/sync_hist` | 473.96G | | `nakama/backup` | 37.94G |
+  | `sync_hist/` orphans | 218.30G | | `nakama/personal` | 6.45G |
+  | `nakama/homes` | 153.85G | | `nakama/work` | 4.28G |
+  | `avalir/` | 70.45G | | `nakama/proj` | 0.86G |
+
+  Every stage verified **0 skipped**, every survivor confirmed intact afterward. Tools
+  built: `b2-dup-report`, `b2-reconcile`, `b2-verify-survivor`, `b2-dup-prune`. Full
+  record in [b2-consolidation-plan.md](b2-consolidation-plan.md); standard of proof in
+  [b2-dedup-verification.md](b2-dedup-verification.md).
+
+  **Still outstanding (separate items above/below):** ~313G of Case B pairs whose
+  surviving copy has no SHA1 in B2; the `sync_hist` live-mirror cleanup (263.46G in B2
+  plus ~307G on Nakama); `archive/synology/sync_hist/` as a duplicate copy.
+
+  Original framing of this item, retained because it was wrong in instructive ways:
   - **It is not the media shares.** `barefoot-common/nakama/` holds no `music`,
     `camera`, or `rpg` at all. The actual overlap is **archive, backup, personal,
     proj, sync_hist, work**, and the measured duplicate volume is **~741G (3x the

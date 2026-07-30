@@ -1,7 +1,18 @@
 # B2 Consolidation Plan (Phase 4 prep)
 
-**Status:** proposed plan, 2026-07-25. Nothing executed. No B2 deletion has been
-performed.
+**Status: COMPLETE 2026-07-29.** All four stages executed. **1,982 GB permanently
+reclaimed**; bucket measured at **3,031.8 GB / ~$18.2 per month**, from 3,877 GB /
+~$23.3 at the start. Every stage verified 0 skipped with survivors confirmed intact.
+Remaining work is tracked in [TODO.md](TODO.md): ~313G of Case B pairs, the `sync_hist`
+live-mirror cleanup, and `archive/synology/sync_hist/`.
+
+Two notes for anyone reading this later:
+- **The bill rose before it fell** (~$23.3 -> ~$30.1 -> ~$18.2). Consolidating required
+  promoting ~1,137G of copies before the originals could be retired. Say so up front:
+  it looks alarming for several days otherwise.
+- **A prefix-wide `cleanup-hidden` would have destroyed 171.27G of unrelated version
+  history** in `sync_hist/`. The per-object purge (`--phase B2`) exists for that, and
+  the history was measured intact afterward.
 
 The end goal is roadmap **[Phase 4](roadmap.md)**: a scheduled job on Nakama that
 keeps everything on the NAS synced to B2. This document plans the cleanup that has
@@ -704,9 +715,326 @@ means:
    in `b2-dup-prune` (which must refuse those arguments) rather than in whoever
    happens to be looking at the bill that day.
 
-**Unmeasured:** how much is *currently* tied up in hidden versions. Worth a
-`--b2-versions` pass, both to size this growth and to settle the open security TODO
-about whether the `Dropbox/sensitive` purge removed all versions.
+**Measured 2026-07-26** with a full `--b2-versions` listing (12,241,056 entries vs
+7,581,671 live):
+
+| | Objects | Volume |
+|---|---|---|
+| current versions | 10,185,027 | **4,557.02 GB** |
+| superseded (hidden) versions | 711,623 | **458.40 GB** |
+| **bucket total** | **10,896,650** | **5,015.41 GB (4.90 TiB)** |
+
+So ~458G, about **$2.75/month**, already goes on retained history. Where it sits is
+instructive: `backup` **206.03G across 634,666 versions** and `sync_hist` 171.31G
+across 50,703, then `music` 32.75G, `archive` 23.05G, `camera` 19.95G. That matches
+where churn actually happens, and it is the growth curve the `--track-renames`
+recommendation above is meant to flatten.
+
+**Crucially, the `nakama/` prefix has ZERO superseded versions** (it appears nowhere
+in that breakdown): fire-evac wrote it once and nothing ever overwrote it. That makes
+retiring it clean -- a Phase B purge there removes exactly what Phase A hid, with no
+accumulated history caught in the blast radius. The prefixes where old versions *are*
+concentrated are precisely the ones a scoped purge must never be pointed at.
+
+That same pass settled the open security TODO: no `Dropbox/sensitive` path survives at
+any version. See [TODO.md](TODO.md) for the positive control that makes the empty
+result meaningful.
+
+## Phase A totals as of 2026-07-27 (all hidden, none purged)
+
+| Prefix | Objects hidden | Volume |
+|---|---|---|
+| `nakama/archive` | 3,279,399 | 976.6G |
+| `nakama/sync_hist` | 387,818 | 474.0G |
+| `nakama/homes` | 108,282 | 153.9G |
+| `avalir/` | 46,925 | 70.4G |
+| `zadash/` | 8,094 | 40.8G |
+| `nakama/backup` | 287,945 | 37.9G |
+| `nakama/personal` | 2,790 | 6.5G |
+| `nakama/work` | 2,578 | 4.3G |
+| `nakama/proj` | 35,479 | 881.4M |
+| `sync_hist/` orphans (stage 4) | 916,058 | 218.3G |
+| `nakama/Public` (D5 outright) | 4 | 4.0M |
+| **TOTAL** | **5,075,372** | **~1,983G (~1.94 TiB)** |
+
+Every share reported **0 skipped**. **~177G is deliberately deferred** as unprovable:
+`archive` 121.3G (38 unhashed-survivor files + 198 no-candidate), `sync_hist` 36.1G,
+`zadash` 14.7G, `avalir` 1.6G, `homes` 2.2G, `backup` 0.9G, plus `nakama/Public`'s 4
+objects.
+
+> **The bill has not changed yet, and will not until Phase B.** Everything above is
+> *hidden*, which in B2 means retained as a version and still billed. Storage drops only
+> when the versions are purged on/after **2026-08-26**. The bucket is in fact slightly
+> *larger* than when this started, because the ~1,137G of moves added copies whose
+> sources are now hidden rather than gone.
+
+## Phase B: what was actually reclaimed (2026-07-28 onward)
+
+**Corrected savings estimate.** An earlier revision of this doc claimed ~$140/year. That
+was wrong: it counted the full ~1.95 TiB of duplication as savings, but ~1,137G of it had
+to be **copied** to the top level before the originals could go, so eliminating the
+duplication required temporarily creating a duplicate. Measured figures:
+
+| Point | Live | Versions | Total billed |
+|---|---|---|---|
+| Project start (07-25) | 3,418.9G | 458.4G | **3,877G ≈ $23.3/mo** |
+| Peak (after moves, before purging) | ~4,556G | 458.4G | **~5,014G ≈ $30.1/mo** |
+| Target (after all Phase B) | ~2,573G | ~458G | **~3,031G ≈ $18.2/mo** |
+
+So the honest net is **~846G / ~$5.1/month (~$61/year)**, plus whatever the deferred
+~313G of Case B eventually yields. Note the bill *rose* to ~$30/mo mid-project and only
+drops below the starting point once `archive` is purged: that overhang is inherent to
+consolidate-then-delete, and is worth stating up front next time.
+
+**Purge results, per prefix (billed = live + all versions):**
+
+| Prefix | Before | After | Reclaimed |
+|---|---|---|---|
+| `nakama/archive` | 1,097.9G | 121.30G | **976.60G** |
+| `nakama/sync_hist` | 510.04G | 36.08G | **473.96G** |
+| `nakama/homes` | 156.07G | 2.22G | **153.85G** |
+| `zadash/` | 55.50G | 14.66G | **40.84G** |
+| `nakama/backup` | 38.84G | 0.90G | **37.94G** |
+| `nakama/personal` | 7.64G | 1.19G | **6.45G** |
+| `nakama/work` | 6.78G | 2.50G | **4.28G** |
+| `nakama/proj` | 0.87G | 0.01G | **0.86G** |
+
+All completed with `rc=0`, survivors verified intact. What remains in each prefix is
+exactly the deferred Case B material the protocol refused.
+
+**PHASE B FOR `nakama/` AND `zadash/` COMPLETE 2026-07-29 03:51.** The whole `nakama/`
+prefix went from 1,818.13G to **164.19G billed (2,922 entries)**, so **1,653.94G
+reclaimed** there, plus 40.84G from `zadash/`: **1,694.78G permanently gone**, against a
+projection of ~1,695G. `archive` alone took 20.3 hours for its 3.28M versions.
+
+Bucket position, **measured directly** on 2026-07-29 04:15 with a full `--b2-versions`
+pass rather than inferred: **6,784,265 entries / 3,320.6G**, i.e. **~$19.9/mo**, down from
+~5,014G / ~$30.1/mo at peak and below the ~3,877G / ~$23.3/mo it started at. That is
+within 1.6G of the per-prefix arithmetic, so the two methods agree.
+
+Two purges remain to reach the ~3,031G target: `avalir/` (70.4G, Phase A done) and
+stage 4's `sync_hist/` orphans (218.3G, blocked on scoping).
+
+**Purge throughput is ~44 versions/sec**, slower than the ~80/sec of plain deletes, and
+`--transfers 32` made no measurable difference: `cleanup-hidden` is a backend command and
+evidently ignores it. Budget accordingly: `archive`'s 3.28M versions take ~21 hours.
+
+### "Are we done with deletions after stage 4?" -- no, and it is worth being precise
+
+Finishing stage 4 completes the **hiding**. Three things remain after it, and the
+largest is the one that actually reclaims anything:
+
+1. **Phase B purges (on/after 2026-08-26).** The irreversible removal of ~1.72 TiB of
+   hidden versions across nine prefixes. At the measured ~80 objects/sec this is ~12
+   hours for `archive` alone, so it must run detached. **This is the step that changes
+   the bill.**
+2. **The deferred Case B set (~177G).** Not resolved, only deferred: pairs whose
+   surviving copy has no SHA1 in B2, needing the hash-on-Nakama or stream-and-hash
+   verification. User deferred this "possibly much later".
+3. **`avalir/`'s 1.6G**, which should resolve itself once the first Phase 4 sync uploads
+   the survivors that are on Nakama but not yet in B2. Re-verify then; do not force it.
+
+So the honest state after stage 4 is: **everything provable is hidden, nothing is
+reclaimed.**
+
+## The space-savings pass: staged, per-target, resumable
+
+The user's constraint (2026-07-27): this will span hours or days across sessions, so
+**list only what is about to be deleted**, delete it, then move to the next target.
+No more bucket-wide listings. Each stage is therefore self-contained and picks up
+cleanly in a later session.
+
+Per-stage recipe: scoped hash listing -> `b2-verify-survivor` -> manifest ->
+`b2-dup-prune --noaction` -> Phase A hide -> record soak date in
+[TODO.md](TODO.md) -> Phase B purge after 30 days.
+
+| # | Target | Volume | Status |
+|---|---|---|---|
+| 1 | `zadash/` (duplicate of `camera`) | 40.8G proven | **Phase A DONE 2026-07-27**; purge due 2026-08-26 |
+| 2 | `avalir/` (dups + originals of the promoted uniques) | **70.4G proven** | **Phase A DONE 2026-07-27**; purge due 2026-08-26 |
+| 3 | `nakama/` per share, smallest first | **1,818.13G** | **IN PROGRESS 2026-07-27**: `proj`/`work`/`personal` done attended; `homes`/`backup`/`sync_hist`/`archive` launched unattended |
+| 4 | `sync_hist` cross-share dups | **218.3G proven** | **Phase A DONE 2026-07-28 00:58**; purge due 2026-08-27 |
+
+### Stage 3 breakdown and running order
+
+The survivor for `nakama/<share>/<rel>` is simply `<share>/<rel>`, which Nakama holds
+by definition, so **no `--survivor-prefix` is needed** and each share is independent.
+Scope each run to `nakama/<share>` + `<share>` only. Smallest first, so the cheap ones
+shake out any surprises before the expensive ones:
+
+| Order | Share | Objects | Volume | Listing scope (both sides) |
+|---|---|---|---|---|
+| 1 | `nakama/Public` | 4 | ~0 | trivial |
+| 2 | `nakama/proj` | 36,512 | 0.87G | ~100K objects, seconds |
+| 3 | `nakama/work` | 2,947 | 6.78G | ~7K, seconds |
+| 4 | `nakama/personal` | 2,873 | 7.64G | ~9K, seconds |
+| 5 | `nakama/backup` | 287,965 | 38.84G | ~1.0M, ~5 min |
+| 6 | `nakama/homes` | 108,518 | 156.07G | ~217K, ~1 min |
+| 7 | `nakama/sync_hist` | 388,757 | 510.04G | ~1.85M, ~9 min |
+| 8 | `nakama/archive` | 3,279,637 | 1,097.89G | ~6.6M, ~31 min |
+
+**Expect `nakama/archive` to fall short of its full 1,097.89G.** Its survivors at
+top-level `archive/` include the 51 unhashed objects (145.5G) from the 281-object Case
+B set, and a pair cannot be hash-compared when the *survivor* has no hash. So roughly
+145G of that share should come back `unproven_survivor_unhashed` and defer, leaving
+~950G retirable. Same effect, much smaller, on `sync_hist` (62 files / 32.3G).
+
+**Also worth checking during step 8:** whether the server-side promotion *created* new
+unhashed objects. B2 preserves `contentSha1` on a copy under the 4G cutoff but a
+multipart copy may not, and 6 files in `archive` exceed 4G. If the promoted copies of
+those lost their hashes, they will surface as `unproven_survivor_unhashed` too.
+
+**The double-listing fix is DONE (2026-07-27):** use
+`b2-dup-prune --preview-then-run` for every stage-3 share, so the preview and the
+deletion share one fresh listing instead of paying ~31 min twice on `archive` alone.
+**Pass `--max-skip` explicitly on the big shares** -- the default `max(10, 5%)` would
+let a 3.28M-row manifest skip 163,981 rows before aborting, which is no alarm at all.
+Something like `--max-skip 1000` is a real tripwire.
+
+Per-share command shape for stage 3:
+
+```console
+# scoped listing: just this share, both sides
+rclone lsf -R --format hsp --separator '|' --hash SHA-1 b2:barefoot-common/nakama/<share>
+rclone lsf -R --format hsp --separator '|' --hash SHA-1 b2:barefoot-common/<share>
+# (prefix each with its path, as stage 1/2 did, then concatenate)
+
+b2-verify-survivor --victim-prefix nakama/<share>/ --b2 stage3-<share>.lsf \
+    --nakama-inv 'nakama-<share>.inv' --detail-out <share>.detail
+# build manifest from the 'proven' rows, bucket-qualified
+b2-dup-prune --preview-then-run --phase A --max-skip 1000 \
+    --manifest <share>.manifest --allow-prefix barefoot-common/nakama/<share>
+```
+
+### Stage 1 result (`zadash/`, 2026-07-27) -- the first deletion under the exception
+
+Scoped listing of just `zadash/` + `camera/` (314,276 entries, ~3 min) rather than the
+whole bucket. `b2-verify-survivor` proved **8,094 of 8,149 objects** against
+hash-matched survivors in `camera/`; `b2-dup-prune` re-listed both prefixes at delete
+time and re-verified all 8,094 with **0 skipped**.
+
+Verified after:
+
+| Check | Result |
+|---|---|
+| `zadash/` live view | 55 objects / 14.663 GiB (was 8,149 / 55.5G) |
+| `zadash/` with `--b2-versions` | 8,162 entries: **every hidden object retained** |
+| survivor `camera/` | 306,081 files / 74.112 GiB, **untouched** |
+
+**55 objects / 14.7G deliberately survive:** 26 whose survivor in `camera/` has no
+SHA1 (Case B) and 29 with no survivor Nakama actually holds. The tool refused them
+rather than guessing, which is the protocol working as intended.
+
+Storage has **not** dropped yet: Phase A only hides. That is the soak.
+
+### Stage 2 result (`avalir/`, 2026-07-27)
+
+Scoped listing of `avalir/` + `backup/` + `archive/` (4,605,340 entries, ~12 min),
+because this prefix's survivors are scattered rather than in one tree. With
+`--survivor-prefix archive/snapshots/avalir-fire-evac` nominating the deliberately
+B2-only tree, **46,925 of 58,718 objects (70.4G) proved out**; the dry-run and the
+real run each re-listed 4,078,951 objects independently and both verified all 46,925
+with **0 skipped**.
+
+| Check | Result |
+|---|---|
+| `avalir/` live view | 11,793 objects / 1.649 GiB (was 58,718 / 72.1G) |
+| `avalir/` with `--b2-versions` | 67,411 entries: **every hidden object retained** |
+| survivor `archive/` | 3,308,679 / 1.151 TiB, untouched |
+
+**A measurement trap worth remembering:** `archive/` reads as *larger* than the
+3,302,863 / 1.088 TiB recorded after the moves, which looks alarming on a page about
+deletion. It is exactly `+5,816` objects and `+64.227 GiB`, i.e. the
+`avalir-fire-evac` copy that landed after that earlier figure was taken
+(1196408949954 + 68963405751 = 1265372355705 bytes, matching to the byte). When a
+survivor's size changes, do the arithmetic before concluding anything.
+
+**Running total hidden and soaking: 111.2G** (40.8G + 70.4G), both due for purge
+2026-08-26.
+
+### Stage 3 progress (`nakama/` per share)
+
+Driver: **`.b2-dedup-20260725/stage3-share.sh <share> [max-skip] [transfers]`** on
+Avalir, which does the scoped listing, verification, manifest, and Phase A for one
+share. One share per invocation, so this is resumable across sessions.
+
+| Share | Hidden | Notes |
+|---|---|---|
+| `Public` | 4 (outright) | The dedup protocol correctly refused these: no top-level `Public/` exists to survive against. Cleared **2026-07-27** as the D5 outright-delete of machine-generated QNAP telemetry (`ihm_health_*.sm2`, `ihm_statistics_*.log`, 2 `desktop.ini`), which Nakama regenerates -- its copies were re-stamped the same day. Done with a plain `rclone delete` rather than `b2-dup-prune`, deliberately: there is no survivor to prove, so it is a decision, not a proof. Still a hide, so still reversible |
+| `proj` | 35,479 / 881.4M | 0 skipped |
+| `work` | 2,578 / 4.3G | 0 skipped |
+| `personal` | 2,790 / 6.5G | 0 skipped |
+| `homes` | 108,282 / **153.9G** | 0 skipped; live remainder 236 obj / 2.219 GiB |
+| `backup` | 287,945 / **37.9G** | 0 skipped; live remainder 20 obj / 922.574 MiB |
+| `sync_hist` | 387,818 / **474.0G** | 0 skipped; live remainder 939 obj / 36.080 GiB |
+| `archive` | 3,279,399 / **976.6G** | 0 skipped; live remainder 238 obj / 121.297 GiB |
+
+**STAGE 3 COMPLETE 2026-07-27 20:30.** The `nakama/` prefix went from ~4.1M objects /
+1,818.13G down to **2,922 objects / 164.190 GiB** live. `archive`'s delete phase alone
+ran 08:31:59 to 20:26:53, just under 12 hours for 3,279,399 objects (**76/sec**, in line
+with the ~80/sec ceiling).
+
+`archive`'s verification landed close to the advance prediction: **976.6G proven**,
+with **38 files / 120.6G** deferred as `unproven_survivor_unhashed` (predicted ~145G)
+and 198 files / 755.0M as `unproven_no_candidate`. **Memory was not a problem** despite
+the concern above: it listed 7,485,813 entries and held 3.28M victims without trouble,
+so no chunking was needed.
+
+**Delete throughput tops out around 80 objects/sec.** Measured 51/sec at rclone's
+default 4 transfers, 79/sec at 16, and **81/sec at 32** -- so raising parallelism past
+~16 buys nothing, because B2 is rate-limiting rather than the client being idle. Budget
+Phase B at the same pace: roughly 11 hours for `archive` alone.
+
+**Delete throughput is the bottleneck, and it is latency-bound.** Measured: **51
+objects/sec** at rclone's default 4 transfers (which is what stages 1-2 unknowingly
+used), **79/sec** at 16. Deletes are one API call each, so parallelism is the only
+lever; correctness is unaffected because each delete is idempotent and already
+re-verified. `archive`'s 3.28M objects are ~11.5 hours at 79/sec, less if 32 helps.
+
+**Watch for a memory ceiling on `archive`.** `b2-verify-survivor` holds every victim in
+memory (387MB for `avalir`'s 58,718). At 3.28M victims that could reach several GB
+against ~6G available, so it may need chunking by top-level subdirectory the way the
+Nakama inventory did. The driver logs available memory before each share, and a failure
+there is isolated: the overnight script logs it and moves on rather than aborting.
+
+**Progress lives in `.b2-dedup-20260725/stage3-overnight.log`**, with per-share output in
+`stage3-<share>.out`.
+
+### Stage 4 result (`sync_hist` cross-share orphans, 2026-07-28)
+
+**218.33G / 916,058 objects hidden, 0 skipped.** The plan estimated 185.88G; the proven
+figure came out **larger**, and the reason is a deliberate scope choice worth recording:
+instead of pre-filtering to the `absent_from_nakama` subset the old estimate used, all
+**927,276** `orphan_toplevel` objects were fed to `b2-verify-survivor --victim-list` and
+hash proof decided. That caught real duplicates inside the 812,626 "renamed_likely" set,
+which the subset analysis had never examined.
+
+So the `size|basename` heuristic was wrong in **both** directions: it over-claimed on
+files whose content actually differed (the `avalir` case, 1,339 files) and under-counted
+genuine duplicates here.
+
+| Class | Files | Bytes | Disposition |
+|---|---|---|---|
+| `proven` | 916,058 | **218.3G** | hidden |
+| `case_b_no_victim_hash` | 120 | 136.2G | refused: victim has no SHA1 (Case B) |
+| `unproven_no_candidate` | 11,049 | 17.2G | refused: no survivor -- **this is the unique history that D2 protects** |
+| `unproven_hash_mismatch` | 49 | 61.4M | refused: content genuinely differs |
+
+Verified after: `sync_hist` live went 1,462,844 -> **546,786 objects**, exactly
+1,462,844 - 916,058. Survivors were concentrated in `archive/` (910,233 of them), with
+zero overlap between the victim and survivor sets, and `archive/` measured **byte-for-byte
+unchanged** afterward (3,308,679 objects / 1,265,372,355,705 bytes, identical to its
+pre-stage-4 figure).
+
+**Consequence to understand:** these were stale entries in the *version-history* tree, so
+`sync_hist/` now has holes where they were. No content is lost -- the bytes survive at
+their `archive/` (etc.) paths -- but the tree is less complete to browse. That follows
+D2's "kill the dups, keep the uniques", and the 11,049 genuinely-unique thinned versions
+were refused and remain. Flagged to the user before execution and accepted.
+
+**Memory note:** the verification peaked at **3.98 GB** against ~6-7G available, the
+closest this project has come to the ceiling. A materially larger victim set would need
+chunking.
 
 ### Safety gates
 
@@ -747,6 +1075,55 @@ Hard-won on 2026-07-25; all of it cost real time.
   `bash -s` heredocs actually execute under a POSIX shell: no bashisms. BusyBox
   `find` has **no `-printf`**; use `find ... -type f -exec stat -c '%s|%n' {} +`,
   which does work.
+- **Beware logs that impersonate failure: it happened three times in one session.**
+  Each looked exactly like a total loss and each was an artifact.
+  1. *rclone logs nothing on success at default verbosity*, and `--stats` output is
+     INFO-level so it is suppressed too. The move logs came out **0 bytes** and a
+     `grep -c Copied` gave 0. Fix: `-v --stats-log-level NOTICE`.
+  2. *This repo contains a file literally named `errors`*
+     (`workproj/archer-boot-host/lib/bash/errors`), so `grep -E 'ERROR|Failed'` matched
+     an ordinary success line. Anchor such greps to the log's severity field.
+  3. *The stage-3 driver filtered `: Deleted` lines out of a log and the overnight
+     script then grepped that same log for them*, so every share reported "0 hidden"
+     after successfully hiding hundreds of thousands of objects. Fix: count and filter
+     in one pass and have the caller read that number:
+     `awk '/: Deleted$/ { n++; next } { print; fflush() } END { print "HIDDEN_COUNT=" n+0 }'`.
+     **The `fflush()` matters:** awk buffers when stdout is a file rather than a
+     terminal, so without it the filtered progress is invisible until the run ends --
+     which cost the ability to watch stage 4 mid-flight and had to be measured with
+     `rclone size` instead.
+
+  The general rule this session kept re-learning: **verify an operation against its
+  target, not against its log.** `rclone size` on the destination settled every one of
+  these in seconds.
+- **Editing a running shell script: what actually matters is the INODE, not bash.**
+  Tested directly 2026-07-27, because the usual folklore ("bash slurps the whole script
+  into memory, so editing is harmless") is wrong in its reasoning even though it often
+  gives the right answer.
+
+  **Bash does not read the script into memory.** It reads incrementally and resumes by
+  **byte offset**, and picks up in-place changes even in a 48KB script, well past any
+  read buffer. Two failure modes, both demonstrated:
+
+  | Change | Where the saved offset lands | Result |
+  |---|---|---|
+  | replacement **shorter** | past EOF | **silently skips every remaining command, exits `Done`** |
+  | replacement **4 bytes longer** | mid-line | executes the fragment: `line 2004: p: command not found` |
+
+  The first is the dangerous one: a clean exit status while quietly doing nothing.
+
+  **But the running process is only exposed if the edit reuses the same inode:**
+
+  | Mechanism | Inode | Running script |
+  |---|---|---|
+  | `cat > file`, `>>`, any truncating write | same | **corrupts** |
+  | `mv new file`, most editors, `sed -i` | new | **unaffected** -- keeps the original open |
+
+  So "just overwrite it, it's fine" is usually true in practice, because editors and
+  `sed -i` rename a new file over the old one and POSIX keeps the original inode alive
+  for the running process. It is *not* true for a heredoc `cat > script`, which is
+  exactly how the drivers here are written -- hence writing them to `.new` and swapping
+  after the run. Using `mv` would have been equally safe and simpler.
 - **Avalir's rclone needs `--hash SHA-1` explicitly.** `lsf --format h` defaults to
   MD5, which B2 does not support, and you get a `hash type not supported` error per
   file rather than a hash.

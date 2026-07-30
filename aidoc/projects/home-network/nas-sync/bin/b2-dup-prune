@@ -1,0 +1,430 @@
+#!/usr/bin/env perl
+
+# Execute a reviewed deletion manifest against B2, under the invariant-#3 exception
+# granted 2026-07-25.  See b2-dedup-verification.md for the standard of proof; this
+# script is the only thing that should ever delete from B2.
+#
+# The structural safety property: THIS TOOL NEVER DECIDES WHAT TO DELETE.  It
+# consumes a manifest produced by a read-only pass (b2-verify-survivor, or
+# b2-reconcile), re-verifies every row against a FRESH listing at delete time, and
+# refuses anything that does not still prove out.
+#
+#   b2-dup-prune --noaction --phase A --manifest F --allow-prefix barefoot-common/zadash
+#   b2-dup-prune            --phase A --manifest F --allow-prefix barefoot-common/zadash
+#
+# On a big prefix, those two invocations each re-list everything, which is correct but
+# pays the cost twice (~31 min per listing for `archive`).  For those, use one
+# invocation that previews and then executes against the SAME fresh listing:
+#
+#   b2-dup-prune --preview-then-run --phase A --manifest F --allow-prefix P [--max-skip N]
+#
+# That keeps the freshness guarantee (the listing is seconds old at delete time) and
+# gives up only the human pause -- acceptable because the reviewed artifact is the
+# manifest.  --max-skip replaces that pause: an unusual number of failed
+# re-verifications means the manifest is stale, and the run aborts instead of deleting
+# whatever subset still proves out.  Default threshold is max(10, 5% of rows).
+#
+# Manifest format (tab-separated), as emitted by b2-verify-survivor --detail-out:
+#   <class> <size> <sha1> <victim-path> <survivor-path>
+# Only rows whose class is exactly 'proven' are ever eligible.
+#
+# Phase A hides (reversible: B2 retains the version).  Phase B purges hidden
+# versions (irreversible) and is deliberately harder to invoke.
+
+use 5.14.0;
+use warnings;
+use autodie ':all';
+
+my $RCLONE  = '/usr/local/bin/rclone';
+my $REMOTE  = 'b2';
+my $LOGFILE = "$ENV{HOME}/.b2-dup-prune.log";
+# Deletes are one API call per object, so throughput is latency-bound and parallelism
+# is the only lever.  rclone's default of 4 measured 51 objects/sec, which would put
+# a 3.28M-object share at ~18 hours.  Safe to raise: each delete is idempotent and was
+# already re-verified above, so extra concurrency cannot change WHAT gets deleted.
+my $TRANSFERS = 16;
+
+# --noaction must come first, per the repo's command-safety convention, so that the
+# safe form is allowlistable by prefix while the real form is not.
+my $noaction = 0;
+if (@ARGV and ($ARGV[0] eq '--noaction' or $ARGV[0] eq '--dry-run'))
+{
+	shift;
+	$noaction = 1;
+}
+
+my ($phase, $manifest, @allow, $max_skip);
+my $accept_last_b2_copy = 0;
+my $preview_then_run    = 0;
+while (@ARGV and $ARGV[0] =~ /^--/)
+{
+	my $arg = shift;
+	if    ($arg eq '--phase')        { $phase    = shift }
+	elsif ($arg eq '--manifest')     { $manifest = shift }
+	elsif ($arg eq '--allow-prefix') { push @allow, shift }
+	elsif ($arg eq '--rclone')       { $RCLONE   = shift }
+	elsif ($arg eq '--log')          { $LOGFILE  = shift }
+	elsif ($arg eq '--max-skip')     { $max_skip = shift }
+	elsif ($arg eq '--transfers')    { $TRANSFERS = shift }
+	elsif ($arg eq '--accept-last-b2-copy') { $accept_last_b2_copy = 1 }
+	elsif ($arg eq '--preview-then-run')    { $preview_then_run    = 1 }
+	elsif ($arg eq '--noaction' or $arg eq '--dry-run')
+	{
+		die("--noaction must be the FIRST argument (repo command-safety convention)\n");
+	}
+	else { die("unrecognized switch: $arg\n") }
+}
+die("--noaction and --preview-then-run are contradictory: pick one\n")
+		if $noaction and $preview_then_run;
+die("usage: b2-dup-prune [--noaction] --phase A|B --manifest FILE --allow-prefix BUCKET/PREFIX ...\n")
+		unless $phase and $manifest and @allow;
+#   A  = hide (reversible)
+#   B  = purge hidden versions under the whole prefix (only safe where every hidden
+#        version under it is ours)
+#   B2 = purge only the specific versions the manifest names, matched by path AND SHA1
+#        (for prefixes that mix our hidden objects with unrelated superseded versions)
+die("--phase must be A, B, or B2\n") unless $phase =~ /^(A|B|B2)$/;
+
+# ---------------------------------------------------------------- refuse bad scope
+# An allow-prefix must name something inside a bucket.  A bare bucket would let a
+# Phase B purge take out every retained version in it, which is the single worst
+# thing that can happen to this bucket (see b2-dedup-verification.md).
+foreach my $p (@allow)
+{
+	$p =~ s{/+$}{};
+	die("REFUSING bare bucket as --allow-prefix ('$p'): name a prefix inside it\n")
+			unless $p =~ m{^[^/]+/.+};
+	my (undef, $rest) = split(m{/}, $p, 2);
+	die("REFUSING share-root-looking prefix '$p' for phase B: too broad\n")
+			if $phase eq 'B' and $rest !~ m{/} and $rest !~ /^(nakama|zadash|avalir)$/;
+}
+
+open(my $LOG, '>>', $LOGFILE);
+logmsg("=== start phase=$phase noaction=$noaction manifest=$manifest allow=@allow");
+
+# -------------------------------------------------------------------- load manifest
+my (@row, %by_prefix);
+open(my $M, $manifest);
+while (<$M>)
+{
+	chomp;
+	next unless length;
+	my ($class, $size, $sha1, $victim, $survivor) = split(/\t/, $_, 5);
+	next unless defined $victim;
+	next unless $class eq 'proven';				# nothing else is ever eligible
+	die("manifest row lacks a survivor: $victim\n") unless defined $survivor and length $survivor;
+	die("manifest row lacks a usable sha1: $victim\n") unless $sha1 =~ /^[0-9a-f]{40}$/;
+
+	my $full = "$victim";
+	my $ok = 0;
+	foreach my $p (@allow) { $ok = 1 if index($full, "$p/") == 0 or $full eq $p }
+	die("REFUSING manifest row outside every --allow-prefix: $full\n") unless $ok;
+	die("REFUSING row whose victim IS its survivor: $full\n") if $victim eq $survivor;
+
+	push @row, { size => $size, sha1 => $sha1, victim => $victim, survivor => $survivor };
+}
+close($M);
+die("manifest has no 'proven' rows: nothing to do\n") unless @row;
+printf "manifest: %d proven rows, %s\n", scalar @row, hr(sum_of('size', \@row));
+
+# ------------------------------------------------- fresh listing = re-verify at delete time
+# Deliberately re-listed here rather than trusting the manifest's hashes: the
+# analysis that produced it may be hours or days old.
+my %live;
+# List CONTAINING PREFIXES, not individual objects.  Mapping each survivor to itself
+# here would issue one rclone call per manifest row (thousands), which is why an
+# earlier version of this appeared to hang rather than run.
+my @to_list = uniq(map { prefix_of($_) } @allow, map { container_of($_->{survivor}) } @row);
+printf "listing %d prefix(es) for re-verification: %s\n", scalar @to_list, join(', ', @to_list);
+foreach my $p (@to_list)
+{
+	my @cmd = ($RCLONE, 'lsf', '-R', '--format', 'hsp', '--separator', '|',
+			'--hash', 'SHA-1', "$REMOTE:$p");
+	open(my $LS, '-|', @cmd);
+	while (<$LS>)
+	{
+		chomp;
+		my ($hash, $size, $rel) = split(/\|/, $_, 3);
+		next unless defined $rel and length $rel;
+		next if $size eq '-1' or $rel =~ m{/$};
+		$live{"$p/$rel"} = $hash;
+	}
+	close($LS);
+}
+printf "fresh listing covers %d objects\n", scalar keys %live;
+
+# ------------------------------------------------------------------------- verify
+my (@go, @skip);
+foreach my $r (@row)
+{
+	my $vh = $live{ $r->{victim} };
+	my $sh = $live{ $r->{survivor} };
+
+	# The survivor check is what matters in BOTH phases: never finalize a deletion
+	# unless the named survivor is still present with the expected content.
+	if    (not defined $sh)   { push @skip, [$r, 'SURVIVOR MISSING']      ; next }
+	elsif (not hashish($sh))  { push @skip, [$r, 'survivor has no hash']  ; next }
+	elsif ($sh ne $r->{sha1}) { push @skip, [$r, 'survivor hash changed'] ; next }
+
+	if ($phase eq 'A')
+	{
+		# Phase A also needs the victim still live, and still the same bytes.
+		if    (not defined $vh)   { push @skip, [$r, 'victim already gone'] }
+		elsif ($vh ne $r->{sha1}) { push @skip, [$r, 'victim hash changed'] }
+		else                      { push @go, $r                           }
+	}
+	else
+	{
+		# Phase B expects the victim to be HIDDEN already -- that is exactly what
+		# Phase A did to it -- so absence from the live listing is the normal case,
+		# not a fault.  Requiring it live here (as an earlier version of this code
+		# did) made Phase B unable to do anything at all.
+		if (defined $vh) { push @skip, [$r, 'victim still LIVE: run phase A first'] }
+		else             { push @go, $r                                            }
+	}
+}
+printf "verified deletable: %d (%s)\nskipped:            %d\n",
+		scalar @go, hr(sum_of('size', \@go)), scalar @skip;
+foreach my $s (@skip[0 .. ($#skip > 9 ? 9 : $#skip)])
+{
+	printf "  SKIP [%s] %s\n", $s->[1], $s->[0]{victim};
+}
+logmsg(sprintf("verified=%d skipped=%d bytes=%d", scalar @go, scalar @skip, sum_of('size', \@go)));
+
+unless (@go)
+{
+	say "nothing verified deletable; exiting without action";
+	exit 0;
+}
+
+# ------------------------------------------------------------------------- execute
+# B2 mode is dispatched before the generic --noaction exit so that its preview can show
+# the per-object breakdown (how many superseded versions under the prefix are ours versus
+# unrelated history), which is the whole point of previewing this mode.  It honors
+# --noaction itself.
+if ($phase eq 'B2')
+{
+	purge_per_object(\@allow, \@go);
+	logmsg("=== end");
+	exit 0;
+}
+
+if ($noaction)
+{
+	say "\n--noaction: would delete the above ", scalar @go, " objects (phase $phase). Nothing done.";
+	logmsg("noaction: no changes made");
+	exit 0;
+}
+
+if ($preview_then_run)
+{
+	# One listing serves both the preview and the deletion.  This does NOT weaken the
+	# at-delete-time freshness guarantee -- it strengthens it, since the listing is
+	# seconds old here rather than however long ago a separate --noaction run happened.
+	# What it gives up is the human pause between preview and execution, which is
+	# acceptable because the reviewed artifact is the MANIFEST, not this preview: the
+	# tool still refuses anything the manifest does not name and anything that fails to
+	# re-verify.  The point is to avoid re-listing millions of objects twice.
+	#
+	# The guardrail that replaces the human pause is --max-skip: a manifest that has
+	# gone stale shows up as an unusual number of failed verifications, and in an
+	# unattended run that should stop the job rather than silently delete the subset
+	# that still happens to prove out.
+	my $limit = defined $max_skip ? $max_skip
+			  : (sort { $b <=> $a } (10, int(0.05 * scalar @row)))[0];
+	printf "\n--preview-then-run: %d verified, %d skipped (abort threshold %d)\n",
+			scalar @go, scalar @skip, $limit;
+	if (@skip > $limit)
+	{
+		printf "ABORTING: skipped rows (%d) exceed --max-skip (%d).\n", scalar @skip, $limit;
+		say "That usually means the manifest is stale. Regenerate it rather than forcing this.";
+		logmsg(sprintf("aborted: skipped=%d exceeds max-skip=%d", scalar @skip, $limit));
+		exit 2;
+	}
+	say "proceeding to phase $phase against this same fresh listing ...";
+	logmsg(sprintf("preview-then-run: proceeding, verified=%d skipped=%d limit=%d",
+			scalar @go, scalar @skip, $limit));
+}
+
+if ($phase eq 'A')
+{
+	# Hide only.  B2 retains the version, so this is reversible for the soak window.
+	my %grouped;
+	foreach my $r (@go)
+	{
+		my $p = prefix_of_path($r->{victim}, \@allow);
+		(my $rel = $r->{victim}) =~ s{^\Q$p\E/}{};
+		push @{ $grouped{$p} }, $rel;
+	}
+	foreach my $p (sort keys %grouped)
+	{
+		my $tmp = "/var/tmp/b2-dup-prune-$$-" . ($p =~ s{/}{_}gr);
+		open(my $T, '>', $tmp);
+		print $T "$_\n" foreach @{ $grouped{$p} };
+		close($T);
+		my @cmd = ($RCLONE, 'delete', '-v', '--transfers', $TRANSFERS, '--checkers', $TRANSFERS,
+				'--files-from', $tmp, "$REMOTE:$p");
+		logmsg("exec: @cmd  (" . scalar @{ $grouped{$p} } . " files)");
+		say "\nhiding ", scalar @{ $grouped{$p} }, " objects under $p ...";
+		system(@cmd) == 0 or die("rclone delete failed for $p\n");
+		unlink($tmp);
+		logmsg("phase A complete for $p");
+	}
+	say "\nPhase A done: objects hidden, versions retained. Storage does NOT drop yet.";
+	say "Record the soak end date, then run phase B to purge.";
+}
+else
+{
+	# Phase B is irreversible.  Require that every hidden version under the prefix is
+	# accounted for by this manifest, so a purge cannot take collateral history.
+	foreach my $p (@allow)
+	{
+		my %expected = map { $_->{victim} => 1 } @go;
+		my @unexpected;
+		open(my $LS, '-|', $RCLONE, 'lsf', '-R', '--b2-versions', '--format', 'p', "$REMOTE:$p");
+		while (<$LS>)
+		{
+			chomp;
+			next unless length;
+			# --b2-versions lists CURRENT versions under their plain name and older ones
+			# with a -v<timestamp> suffix.  Only the latter are what cleanup-hidden
+			# removes, so only they need to be accounted for; skipping this check made
+			# the legitimately-live objects look like unexplained collateral.
+			my $bare = $_;
+			next unless $bare =~ s/-v\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(?=\.|$)//;
+			$bare = "$p/$bare";
+			push @unexpected, $bare unless $expected{$bare};
+		}
+		close($LS);
+		if (@unexpected)
+		{
+			say "REFUSING phase B for $p: ", scalar @unexpected,
+					" hidden versions are NOT in this manifest, e.g.:";
+			say "  $_" foreach @unexpected[0 .. ($#unexpected > 4 ? 4 : $#unexpected)];
+			logmsg("phase B refused for $p: " . scalar @unexpected . " unexpected hidden versions");
+			next;
+		}
+		# --transfers here is best-effort: cleanup-hidden is a backend command and may
+		# not honor it.  The zadash pilot purged 8,094 versions in 180s (~45/sec), which
+		# is slower than plain deletes managed, so it is worth passing.
+		my @cmd = ($RCLONE, 'backend', 'cleanup-hidden', '-v',
+				'--transfers', $TRANSFERS, '--checkers', $TRANSFERS, "$REMOTE:$p");
+		logmsg("exec: @cmd");
+		say "\npurging hidden versions under $p ...";
+		system(@cmd) == 0 or die("cleanup-hidden failed for $p\n");
+		logmsg("phase B complete for $p");
+	}
+}
+
+# --------------------------------------------------- per-object purge (--phase B2)
+# cleanup-hidden works on a PREFIX, which is fine where every hidden version under it is
+# ours (nakama/, zadash/).  It is unusable where a prefix mixes our hidden objects with
+# pre-existing superseded versions that were never in scope -- `sync_hist/` holds ~171G
+# of the latter.  This mode deletes exactly the versions named by the manifest, matching
+# on BOTH the bare path and the SHA1, so unrelated history cannot be caught.
+sub purge_per_object
+{
+	my ($allow, $rows) = @_;
+	my %want;					# "bare path" => sha1 we are allowed to purge
+	$want{ $_->{victim} } = $_->{sha1} foreach @$rows;
+
+	foreach my $p (@$allow)
+	{
+		my @targets;
+		my ($seen, $skipped_hash, $skipped_unknown, $extra_versions) = (0, 0, 0, 0);
+		my %hit_count;
+		open(my $LS, '-|', $RCLONE, 'lsf', '-R', '--b2-versions',
+				'--format', 'hp', '--separator', '|', '--hash', 'SHA-1', "$REMOTE:$p");
+		while (<$LS>)
+		{
+			chomp;
+			my ($hash, $vpath) = split(/\|/, $_, 2);
+			next unless defined $vpath and length $vpath;
+			next if $vpath =~ m{/$};
+			# Only suffixed entries are superseded versions; plain names are current.
+			my $bare = $vpath;
+			next unless $bare =~ s/-v\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(?=\.|$)//;
+			++$seen;
+			my $exp = $want{"$p/$bare"} or next;			# not ours: leave alone
+			if (not hashish($hash)) { ++$skipped_unknown; next }
+			if ($hash ne $exp)      { ++$skipped_hash;    next }
+			# A path can carry MORE than one superseded version with the same content
+			# (uploaded identically twice).  All of them are safe to purge, because the
+			# proof is about the content: the manifest showed this SHA1 survives at the
+			# survivor.  But it means matches can exceed manifest rows, so count it and
+			# say so rather than let the discrepancy look like a bug.
+			++$extra_versions if $hit_count{"$p/$bare"}++;
+			push @targets, $vpath;
+		}
+		close($LS);
+
+		printf "\n%s: %d superseded versions present, %d are ours and match by SHA1\n",
+				$p, $seen, scalar @targets;
+		printf "  left untouched: %d (not in manifest), %d (hash mismatch), %d (no hash)\n",
+				$seen - scalar(@targets) - $skipped_hash - $skipped_unknown,
+				$skipped_hash, $skipped_unknown;
+		printf "  NOTE: %d target(s) are additional same-content versions of a manifest path,\n"
+			 . "        which is why matches (%d) exceed manifest rows (%d).  Safe: the proof is\n"
+			 . "        about the CONTENT, and identical bytes carry no extra history.\n",
+				$extra_versions, scalar @targets, scalar @$rows
+				if $extra_versions;
+		logmsg(sprintf("per-object purge %s: seen=%d ours=%d mismatch=%d nohash=%d",
+				$p, $seen, scalar @targets, $skipped_hash, $skipped_unknown));
+		next unless @targets;
+
+		if ($noaction)
+		{
+			say "  --noaction: would purge those ", scalar @targets, " versions. Nothing done.";
+			next;
+		}
+		my $tmp = "/var/tmp/b2-dup-prune-vers-$$-" . ($p =~ s{/}{_}gr);
+		open(my $T, '>', $tmp);
+		print $T "$_\n" foreach @targets;
+		close($T);
+		# --b2-versions makes the suffixed paths addressable, so this removes those
+		# specific versions permanently rather than hiding anything.
+		my @cmd = ($RCLONE, 'delete', '-v', '--b2-versions', '--b2-hard-delete',
+				'--transfers', $TRANSFERS, '--checkers', $TRANSFERS,
+				'--files-from', $tmp, "$REMOTE:$p");
+		logmsg("exec: @cmd  (" . scalar @targets . " versions)");
+		system(@cmd) == 0 or die("per-object purge failed for $p\n");
+		unlink($tmp);
+		logmsg("per-object purge complete for $p");
+	}
+}
+logmsg("=== end");
+
+
+sub hashish        { defined $_[0] and $_[0] =~ /^[0-9a-f]{40}$/ }
+sub prefix_of      { my $p = shift; $p =~ s{/+$}{}; return $p }
+
+# bucket/share/a/b/c.txt -> bucket/share : the coarsest prefix worth one listing.
+sub container_of
+{
+	my ($path) = @_;
+	my ($bucket, $share) = split(m{/}, $path, 3);
+	return defined $share ? "$bucket/$share" : $bucket;
+}
+sub prefix_of_path
+{
+	my ($path, $allow) = @_;
+	foreach my $p (@$allow) { return $p if index($path, "$p/") == 0 }
+	die("no allow-prefix covers $path");
+}
+sub uniq { my %s; return grep { !$s{$_}++ } @_ }
+sub sum_of { my ($f, $l) = @_; my $t = 0; $t += $_->{$f} foreach @$l; return $t }
+sub logmsg
+{
+	my $ts = join('-', (localtime)[5] + 1900, sprintf("%02d", (localtime)[4] + 1),
+			sprintf("%02d", (localtime)[3])) . ' ' .
+			join(':', map { sprintf "%02d", (localtime)[$_] } (2, 1, 0));
+	print $LOG "$ts $_[0]\n";
+}
+sub hr
+{
+	my ($n) = @_;
+	my @unit = qw< B K M G T P >;
+	my $i = 0;
+	while ($n >= 1024 and $i < $#unit) { $n /= 1024; ++$i }
+	return $i ? sprintf("%.1f%s", $n, $unit[$i]) : sprintf("%dB", $n);
+}

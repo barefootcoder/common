@@ -174,7 +174,7 @@ fi
 if [[ ${UP[nakama]} == DOWN ]]
 then
     record P4 "Nakama -> B2 ongoing cron" UNKNOWN "nakama unreachable" \
-        "install rclone sync cron in nakama:/etc/config/crontab (see roadmap P4)"
+        "BLOCKED FIRST: narrow sync_hist on Nakama to .stversions only (see TODO) -- otherwise the first sync ships ~307G of live-mirror dupes to B2, and deleting from B2 is expensive. THEN install rclone sync cron in nakama:/etc/config/crontab (see roadmap P4)"
 else
     rc=$(run_on nakama "grep -c rclone /etc/config/crontab 2>/dev/null" | head -1)
     [[ $rc =~ ^[0-9]+$ ]] || rc=0
@@ -183,7 +183,7 @@ else
         record P4 "Nakama -> B2 ongoing cron" DONE "rclone cron present ($rc line(s)) -- verify freshness manually" ""
     else
         record P4 "Nakama -> B2 ongoing cron" TODO "no rclone cron on Nakama (fire-evac was one-time)" \
-            "install rclone sync cron in nakama:/etc/config/crontab (see roadmap P4)"
+            "BLOCKED FIRST: narrow sync_hist on Nakama to .stversions only (see TODO) -- otherwise the first sync ships ~307G of live-mirror dupes to B2, and deleting from B2 is expensive. THEN install rclone sync cron in nakama:/etc/config/crontab (see roadmap P4)"
     fi
 fi
 
