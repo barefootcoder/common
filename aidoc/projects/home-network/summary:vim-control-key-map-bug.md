@@ -1,12 +1,26 @@
 # Vim Control-Key Mapping Heisenbug — Investigation & Instrumentation
 
-**Date:** 2026-05-27 (root cause identified 2026-07-19)
+**Date:** 2026-05-27 (root cause identified 2026-07-19; workaround disproved and
+vim 9.2 trial deployed 2026-07-31)
 **Status:** ROOT CAUSE IDENTIFIED (2026-07-19): vim's `seenModifyOtherKeys`
-sticky-flag bug -- vim/vim#9014 / #11403, Ubuntu #1956062. Fixed upstream
-(PR #11413, ~patch 9.0.0954); both boxes run 8.2.3995, which predates/omits
-that fix. Cure remains "restart vim" until we upgrade vim or disable
-modifyOtherKeys. See the 2026-07-19 section at the bottom for the full
-breakthrough (and why the May "ruled out modifyOtherKeys" call was wrong).
+sticky-flag bug -- vim/vim#9014 / #11403, Ubuntu #1956062. **Fixed upstream by
+patch 9.0.0930**, which added the `'keyprotocol'` option. (CORRECTION 2026-07-31:
+earlier notes here cited "PR #11413 / ~patch 9.0.0954" -- wrong on both counts.
+PR #11413 was **closed unmerged**; Bram rejected its "inspect `t_TI` to guess"
+approach as unreliable and gave the user explicit control via `'keyprotocol'`
+instead.) Both boxes run 8.2.3995, which predates that option entirely. **The 2026-07-19 `t_TI`/`t_TE` config workaround is DISPROVED
+(2026-07-31): GNU screen silently drops `CSI > 4 ; 0 m`, so it never reached the
+terminal -- measured, not inferred. `apt upgrade` is also ruled out (jammy's vim
+is CVE-patches-only). Upgrading past 9.0.0930 is the only known cure; restart is
+the only in-the-moment fix.**
+**NOW ON TRIAL (from 2026-07-31 17:50):** a vim **9.2.0881 AppImage** at
+`~/local/vim/vim`, wired in via the `timer` alias in `rc/tcshrc` -- deliberately
+**Avalir-only and timer-only**, with everything else left on distro 8.2 so a
+recurrence still carries information. Instrumentation stays installed. Verdict due
+**2026-08-21** (see `TODO.md`). Read the 2026-07-19 section for the mechanism (and
+why the May "ruled out modifyOtherKeys" call was wrong), then the 2026-07-31
+sections for the disproof, the costed routes, what was deployed, and why the keylog
+can never show the trigger.
 
 ## Symptom (precise signature)
 
@@ -72,8 +86,13 @@ the keystroke/event capture approach below.
 Scope: **timer vim only** (where it reproduces — most `<C-x>` usage). All logs
 land in `~/local/log/vimkeys/` (host-local, unsynced, like `ac-mode.log`).
 
-1. **Keystroke log** — `-W ~/local/log/vimkeys/timer.keys` added to the `timer`
-   alias (`rc/tcshrc`) and `local/tyr/rc/screenrc.timer`. Records every typed
+1. **Keystroke log** -- `-W ~/local/log/vimkeys/timer.keys` added to the `timer`
+   alias (`rc/tcshrc`) and, pointlessly, `local/tyr/rc/screenrc.timer`.
+   **CORRECTION 2026-07-31: `local/tyr/` is a LEGACY host and that file is not used
+   on Avalir.** Avalir's `local/avalir/rc/screenrc.base` merely does
+   `stuff "timer\015"`, i.e. it invokes the `timer` alias, so **`rc/tcshrc` is the
+   single source of truth** for how the timer vim launches. Do not edit the tyr copy
+   expecting an effect. Records every typed
    key for the session (overwrites per launch; the alias rotates the prior
    session to `timer.keys.prev` first, so a restart-without-capture still keeps
    the just-broken session's trail).
@@ -105,18 +124,19 @@ land in `~/local/log/vimkeys/` (host-local, unsynced, like `ac-mode.log`).
 
 ## Activating the keylog
 
-The `timer` alias change only takes effect in a **fresh tcsh** (or after
-re-sourcing). The `rc/vim-timer` changes (`\d`, `:TimerDump`, event log) take
-effect on the **next vim launch** regardless of shell. To start a logged timer
-vim immediately from an existing shell:
-`vi -W ~/local/log/vimkeys/timer.keys -u ~/.vim-timer timer-new`
+The `timer` alias change only takes effect in a **fresh tcsh** -- or, more simply,
+just run **`resrc`**, which re-sources the rc files in the shell you are already in
+(this is what the user actually does; 2026-07-31). The `rc/vim-timer` changes (`\d`,
+`:TimerDump`, event log) take effect on the **next vim launch** regardless of shell.
 
 ## Removing it once caught
 
 Delete the `TimerTrace`/`TLog`/`TimerDump`/`\d` block at the end of
-`rc/vim-timer`, revert the `timer` alias in `rc/tcshrc` and the two `stuff`
-lines in `local/tyr/rc/screenrc.timer`, and (optionally) the
-`~/local/log/vimkeys/` tree.
+`rc/vim-timer`, revert the `timer` alias in `rc/tcshrc`, and (optionally) remove the
+`~/local/log/vimkeys/` tree. (Earlier versions of this doc also said to revert two
+`stuff` lines in `local/tyr/rc/screenrc.timer` -- ignore that, tyr is a legacy host
+and the file is dead; see the correction above.) **Do not remove any of this while
+the vim 9.2 trial is still open** -- see the 2026-07-31 sections.
 
 ## 2026-05-29 update — first real capture; instrumentation hardened
 
@@ -331,3 +351,324 @@ want to cover it: a minimal repo-synced `~/.vimrc` that `source`s
 `/etc/vim/vimrc.local`.  Deferred pending whether the timer fix holds.
 
 Instrumentation stays installed until the fix is confirmed in the wild.
+
+## 2026-07-31 -- RECURRENCE: the `t_TI` workaround is DEAD (screen eats the sequence)
+
+The bug recurred on **2026-07-31** in the timer vim started Jul 19 22:24:45
+(pid 2143370, 11d17h uptime) -- i.e. the very session that was supposed to be
+verifying the Jul 19 `t_TI`/`t_TE` fix.  Captured as
+`broken-20260731T160325.txt`.  The verification scheduled for 2026-08-16 is
+therefore answered two weeks early, and the answer is **negative**.
+
+### Timeline
+
+- Last proven-good Ctrl map: **15:47:46** (`Cmd up` + `Cmd %!fake_timer pause
+  <cWORD>` in `timer-events.log` -- the `<C-P>` signature).
+- After that, only `Heartbeat` at 15:57:18 and 16:01:37, and zero `Cmd` lines.
+  Two heartbeats means two distinct idle periods, so there *was* keyboard
+  activity between them that produced no `:` command at all -- the shape of Ctrl
+  presses falling through.  (Soft evidence: plain navigation also logs nothing.
+  Treat 15:47:46 as last-proven-good, not as the break instant.)
+- User noticed ~16:01; `\d` fired at 16:03:25.
+
+As on Jul 18, the flag flipped during an **idle** stretch, not under heavy
+control-key use.
+
+### The fix WAS live -- and screen was discarding it
+
+Line 465 of `broken-20260731T160325.txt` confirms the running process had it:
+
+    t_BE='' t_TI='^[[>4;0m' t_TE='^[[>4;0m'
+
+So vim was emitting `CSI > 4 ; 0 m` on entering raw mode and after every `:!`
+shell-out, exactly as designed.  **GNU screen drops it.**  Measured directly:
+
+    TERM=xterm-kitty script -q -f -c \
+      "screen -c /dev/null -m bash -c 'printf \"\033[>4;0mMARKER\"; sleep 1'" scr.log
+
+`MARKER` reaches the outer pty; `4;0m` appears **zero** times in the capture.
+Screen parses the private-mode CSI and does not forward it.  The Jul 19 note
+listed "whether `CSI > 4 ; 0 m` propagates through GNU screen" as the open
+question: **it does not.**  Option 2 was never going to work.
+
+**Second, independent reason it could not work:** screen sends the outer
+terminal's init string only on **attach**, and this `base` session has been
+attached since **2025-12-05**.  So even a screen-level `termcapinfo ... is=`
+variant of the same idea (emitting the disable from screen, which *would* reach
+the emulator) fires approximately never in this workflow.  Don't reach for it
+thinking it is the easy win.
+
+### Terminal stack identified (this was marked TBD)
+
+`SCREEN -S base` is pid 7666 with **PPID 1** -- a detached daemon, so there is no
+fixed "outer emulator"; it is whatever happens to be attached.  Currently **two**
+displays (multi-attach):
+
+- **Local**: kitty **0.21.2** on Avalir (pid 2475023) -> `screen -x base` -> tcsh
+  -> the timer vim.
+- **Remote**: **Haven** (<haven-lan-ip>) over SSH since 2026-06-15,
+  `TERM=xterm-256color`, -> `screen -A -U -x base`.
+
+Either display's terminal can feed a `CSI 27 ; ... ~` / CSI-u sequence to the one
+shared vim, so "disable it at the emulator" means doing it in two places, in two
+different emulators, one of them remote.  (Note: the `XM`/`xm` capabilities in
+`xterm-256color`/`xterm` terminfo are SGR **mouse** extensions, NOT
+modifyOtherKeys -- don't mistake them for evidence either way.  `xterm-kitty` has
+neither.)
+
+### `apt upgrade` will NOT fix it -- checked and ruled out
+
+The Jul 19 note said to check whether the `-1ubuntu2.34` package backported the
+modifyOtherKeys fix.  **It did not.**  The full `apt-get changelog vim` (10,014
+lines) mentions modifyOtherKeys exactly twice, both from **8.1.2261** (2019, an
+unrelated `noesckeys` change); issue numbers **9014 / 11403 / 11413 appear
+nowhere**.  Every `-1ubuntu2.x` entry is CVE-only -- Ubuntu backports security
+patches to vim in stable, not bugfixes.  Avalir is on `.11`, candidate `.34`,
+both base 8.2.3995.  Upgrading the package is still worth doing for the CVEs, but
+it is **not** a fix for this bug.
+
+### Where that leaves the fix
+
+1. **Get vim >= 9.0.0930** (the `'keyprotocol'` patch) -- the real cure, and now
+   the *only* known one.  jammy tops out at 8.2.3995 and there is **no snap** on
+   Avalir, so this means a PPA or a source build, on **both** boxes.  See the
+   "upgrade routes" section below for the costed comparison.
+2. **Reduce the cost instead of curing the bug** (not previously considered).
+   The bug spares printable and leader-led maps -- `\d` has kept working during
+   every single occurrence, including this one.  Adding backslash-led duplicates
+   of the timer maps (`\t`/`\f`/`\p`/`\l`/`\b`/...) *alongside* the existing
+   `<C-x>` ones would make the next occurrence cost **nothing** instead of
+   forcing a restart of a multi-week session.  Doesn't cure it; removes the pain.
+   Cheap, purely additive, entirely within our control.
+3. The `t_TI`/`t_TE` lines at `rc/vim-timer` lines 12-13 are now **known-inert**.
+   Harmless, but do not trust or cite them as a mitigation.
+
+Restart remains the only cure once the flag is set.
+
+### Upgrade routes, costed (researched 2026-07-31)
+
+**What the fix actually is.**  Patch **9.0.0930** added `'keyprotocol'`, whose
+default is `kitty:kitty,foot:kitty,wezterm:kitty,xterm:mok2` (9.1.0969 later added
+`ghostty:kitty`).  The pattern is matched against vim's **`'term'`** option.  The
+timer vim runs **`term=screen`**, which matches *none* of those, so on vim >=
+9.0.0930 no keyboard protocol is requested and raw control bytes map normally.
+Setting `:set keyprotocol=` (empty) in `rc/vim-timer` would make that explicit and
+immune to future default changes.
+**Residual uncertainty (be honest about this):** it is NOT confirmed from the docs
+whether 9.x still flips `seenModifyOtherKeys` on an *unsolicited* `CSI 27;..~` /
+CSI-u sequence arriving when no protocol was requested.  Bram explicitly rejected
+"detect whether we asked" as unreliable.  So treat the upgrade as very likely the
+cure, not proven -- which is another reason the instrumentation stays installed.
+
+**Environment facts gathered (so nobody re-measures):**
+- Avalir vim `2:8.2.3995-1ubuntu2.11`, Haven `...2.8`; both candidate `.34`; both
+  Ubuntu 22.04.  Feature set both boxes: Huge without GUI, `+python3` (dynamic
+  against libpython3.10), `+terminal +job +channel +timers +cscope`,
+  `-perl -lua -ruby -X11 -clipboard`.
+- Build tooling: Avalir has gcc 11.4 / make / git / libncurses-dev / pkg-config
+  all present.  **Haven is missing `libncurses-dev`** (one apt install).
+- Disk free: Avalir `/` 155G, Haven `/` 183G.  A vim build is trivial against that.
+- Current upstream release: **v9.2.0888**.
+- **`vi` is NOT the binary.**  `alias vi "fe_vi"` -> `~/bin/fe_vi` (Perl wrapper)
+  -> `exec "vim", @ARGV`, i.e. bare `vim` resolved via `$PATH`.  And `$PATH` has
+  `/usr/local/bin` **ahead of** `/bin` and `/usr/bin`.  Consequence: a
+  `/usr/local` install is picked up by the `timer` alias and by
+  `local/tyr/rc/screenrc.timer` with **zero** alias/config edits.
+
+**Route 1 -- `ppa:jonathonf/vim-daily`.**  Has a jammy build at
+`9.0.0749+really.v9.0.2153` (Dec 2023), which IS past 9.0.0930.  Two minutes per
+box, apt-managed, dpkg keeps the `vi` alternatives wiring intact.  But: the PPA's
+automated builds have been **failing since ~2023**, so it pins you to a 2.5-year-old
+snapshot; and because the PPA package supersedes the distro one, **you stop
+receiving Ubuntu's vim CVE backports** -- non-trivial, since `.34` alone carried
+three (CVE-2026-59856/57/58, two of them command execution).
+**TRAP: the plain `ppa:jonathonf/vim` PPA is useless here** -- its newest jammy
+build is `9.0.0749`, which is *before* 9.0.0930.  It looks like a big upgrade and
+lands short of the fix.  Do not grab it by reflex.
+
+**Route 2 -- source build into `/usr/local` (RECOMMENDED).**  Clone vim, configure
+to match the distro feature set (`--with-features=huge --enable-python3interp=dynamic
+--enable-cscope --enable-terminal --disable-gui --without-x`), `make && sudo make
+install` -> `/usr/local/bin/vim`.  Why this wins here:
+- The distro vim stays installed and untouched, so `/usr/bin/vi`, `sudoedit`, root
+  contexts and the **Ubuntu CVE stream** all keep working as-is.
+- PATH + `fe_vi` (above) means the timer picks up the new binary automatically.
+- Gets v9.2.x rather than a 2023 snapshot.
+- Reversible by deleting `/usr/local/bin/vim*` and `/usr/local/share/vim`.
+- Cost: ~10 min per box, plus `libncurses-dev` on Haven.  Manual re-run to update.
+- **Caveat:** this jumps 8.2 -> 9.2, four years of changes.  Fallback is always
+  explicit `/usr/bin/vim`.  (An earlier draft of this section warned that ordinary
+  vims would start picking up the **new** `defaults.vim`; **that was wrong** -- see
+  the coverage map below.  `~/.exrc` satisfies vim's vimrc search, so
+  `defaults.vim` is not loaded now and will not be after an upgrade.  Verified via
+  `:scriptnames` on 2026-07-31: only stock plugins plus `9: ~/.exrc`.)
+
+**Route 3 -- rebuild the Debian 8.2.3995 package with the fix backported.**
+**Not viable.**  The fix is a new *option* (`'keyprotocol'`) plus its machinery,
+not a small self-contained diff, so there is nothing clean to cherry-pick onto
+8.2.3995.  (This is exactly why PR #11413's minimal-patch approach was rejected.)
+
+**Route 4 -- do nothing structural.**  Recurrence interval so far: 2026-05-29 ->
+2026-07-18 -> 2026-07-31, i.e. roughly every 2 weeks lately, cost = restarting a
+multi-week vim session.  Per the user (2026-07-31) that cost is **annoying, not
+tragic**: `vim-session`/`vimS` exist precisely to restore files, maps, functions
+and settings across a restart, and the only real loss is marks.  So this bug does
+not warrant a heroic fix -- weigh routes on low effort and low blast radius, not
+on guaranteeing a cure.
+
+### THIS IS NOT A TIMER-ONLY BUG -- the fix must be global
+
+Correcting a scoping error made earlier in the 2026-07-31 session (it initially
+analysed only the timer vim).  Ctrl-key macros are all over the user's configs,
+**including the plain/vanilla one**:
+
+- **`~/.exrc` -> `common/rc/exrc` (repo-synced) is the GLOBAL vim config**, and it
+  is full of control maps: `map <C-Y> :files<CR>` (line 58), `map <C-P> <C-A>`,
+  and a `<C-C><C-H>/<C-I>/<C-M>/<C-K>/<C-N>` clgrep family.
+- **It is `.exrc`, NOT `.vimrc` -- and that matters.**  Vim uses the *first* init
+  file it finds, so **creating a `~/.vimrc` would silently shadow and disable
+  `~/.exrc`.**  Any global vim setting therefore belongs in **`rc/exrc`**.  This
+  also means `defaults.vim` is NOT loaded (verified via `:scriptnames`), which
+  retires the "new defaults.vim would change ordinary vims" worry.
+- Other `-u` configs in the repo: `rc/vim-timer`, `rc/vim-help`, `rc/vim-genhtml`,
+  `rc/vim-vroom`.  Anything launched with `-u` skips `exrc`, so a global setting
+  placed in `exrc` does **not** reach them; `rc/vim-timer` needs its own copy.
+
+### Coverage map: everything resolves bare `vim` through `$PATH`
+
+This is the lever, and it is entirely under our control (all of these are repo
+files):
+
+- `alias vi "fe_vi"` **and** `setenv EDITOR \`which fe_vi\`` (both `rc/tcshrc`), so
+  interactive `vi` *and* `$EDITOR` (git, `crontab -e`, ...) go through
+  `~/bin/fe_vi`, which ends in `exec "vim", @ARGV` -- a **bare** name.
+- `~/bin/vimS` runs `vim -S $sessionfile ...` -- bare name.
+- `~/bin/vim-session` runs `sh vim => ...` and `exec vim => $file` -- bare name.
+
+So **one shadow binary earlier in `$PATH` covers every launcher and every config
+at once**, with no per-script edits.  PATH positions (measured):
+`/usr/local/bin` is **#3**, ahead of `/bin` (#4) and `/usr/bin` (#5) -- but
+`~/bin` is **#9** and `~/local/bin` is **#10**, i.e. *after* `/usr/bin`, so
+**neither of those can shadow the system vim.**  `/usr/local/bin` is the only
+usable drop point (passwordless sudo makes that free).
+And because `fe_vi` is ours, it can be pointed at an explicit path to trial a
+candidate binary for `vi`/`$EDITOR` **only**, leaving `vimS`/`vim-session` and the
+system on old vim -- a real A/B with no system change.
+
+**Route 5 -- prebuilt vim 9.2 AppImage (LOWEST EFFORT, recommended 2026-07-31).**
+`Vim-v9.2.0881.glibc2.34-x86_64.AppImage` from the `vim/vim-appimage` releases.
+Avalir/Haven run **glibc 2.35** (>= 2.34, compatible), have **libfuse2 present**
+and a world-rw `/dev/fuse`, so it runs natively with no extraction.  Download one
+file, `chmod +x`, symlink `/usr/local/bin/vim` at it.  No build, so Haven's missing
+`libncurses-dev` becomes irrelevant; distro package untouched so the **CVE stream
+keeps flowing** and `/usr/bin/vim` stays as the fallback; and it carries *more*
+interpreters than the distro build (Perl 5.30 / Python 3.8+ / Ruby 2.7 / Lua 5.3
+vs the distro's `-perl -lua -ruby`).  Reversible by deleting one symlink.
+Watch-outs: it mounts a squashfs per launch, so there is a small startup cost that
+may be noticeable for `$EDITOR` on every git commit (cure: `--appimage-extract`
+once and point at the extracted binary); and binaries are host-local, so this is
+done per box, which means anything in the repo pointing at an explicit path must
+fall back to plain `vim` where the file is absent.
+
+### APPLIED 2026-07-31 -- vim 9.2 AppImage, timer-only, Avalir-only
+
+Chosen approach: Route 5, deliberately scoped to the **timer vim on Avalir only**,
+because that is the highest-frequency Ctrl-macro path (touched several times a day,
+5-6 days a week, nearly always via a Ctrl map) and therefore the most sensitive
+detector -- while everything else stays on distro 8.2, so a recurrence in the timer
+still means something.  What was done:
+
+1. `Vim-v9.2.0881.glibc2.34-x86_64.AppImage` (18.8 MB) downloaded to
+   **`~/local/vim/`** on Avalir, `chmod +x`, with a stable symlink
+   `~/local/vim/vim` -> the versioned file (so config references survive a version
+   bump).  `~/local` is host-local/unsynced, which is correct for a binary.
+2. **`rc/tcshrc`**: the `timer` alias now invokes `~/local/vim/vim` explicitly
+   instead of `vi`.  Bypassing `fe_vi` costs nothing here -- for `timer-new` it
+   falls through to a bare `exec "vim", @ARGV` (no HTML / METAx / commit-separator
+   match).  Revert = put `vi` back.  Caveat: `rc/tcshrc` IS synced, so on any other
+   box this alias will simply not find the binary; acceptable because `timer` is
+   used on Avalir only.
+3. **`rc/vim-timer`**: added `:let g:nogx = 1` -- see the regression below.
+4. **Instrumentation deliberately LEFT IN PLACE** (`-W` keylog, `TimerTrace`
+   augroup, `\d`/`:TimerDump`) so there is something to read if this does not work.
+   The now-inert `t_TI`/`t_TE` lines were also left alone (harmless).
+
+**Verified before deploying** (all against scratch copies, with the event-log paths
+redirected so the real `timer-events.log` was not polluted):
+- The AppImage uses its **bundled** runtime (`VIMRUNTIME=/tmp/.mount_*/usr/share/
+  vim/vim92`), NOT `/usr/share/vim/vim82` -- so no 9.2-binary/8.2-runtime mismatch,
+  despite what `vim --version`'s "fall-back for $VIM" line suggests.
+- `keyprotocol=kitty:kitty,foot:kitty,ghostty:kitty,wezterm:kitty,xterm:mok2` is
+  present (so this build is >= 9.0.0930) and `term=screen` matches **none** of it.
+- The timer config loads with **zero errors**; every Ctrl map and the whole
+  `TimerTrace` augroup come up intact.
+- `~/.exrc` still loads in plain 9.2 vims with `<C-Y>` -> `:files` live.
+- glibc 2.35 >= the image's 2.34; `libfuse2` present and `/dev/fuse` world-rw, so
+  it runs natively with no extraction.
+
+**REGRESSION CAUGHT AND FIXED PRE-DEPLOY: vim 9.2's `gx` vs our `g` map.**
+vim 9.2 ships a new stock `plugin/openPlugin.vim` that maps **`gx`** in normal AND
+visual mode.  Both `rc/vim-timer` (line 14) and `rc/exrc` (line 34) map bare
+**`g`** to `G`.  A `gx` mapping makes `g` a mapping *prefix*, so every bare `g`
+would stall for `'timeoutlen'` (1000ms here) waiting to see if an `x` follows.
+Fix: `:let g:nogx = 1` in `rc/vim-timer` -- the plugin's own documented opt-out
+(`const no_gx = get(g:, "nogx", get(g:, "netrw_nogx", false))`), which suppresses
+only the two `gx` maps and leaves `:Open`/`:Launch`/`:URLOpen` working.  Verified
+after the change: `maparg('gx','n')` and `maparg('gx','x')` both empty, `g` still
+`G`, `:Open` still defined.  It is a **no-op on vim 8.2**, so the config stays
+usable with either binary.
+**Why plain vims escape this** (and why `rc/exrc` needs NO change yet):
+openPlugin.vim bails on `|| &cp`, and `~/.exrc` leaves vim in **compatible** mode,
+whereas `rc/vim-timer` line 1 is `:se nocompatible`.  Confirmed by measurement, not
+inference: `maparg('gx','n')` is `''` in a bare 9.2 vim but was
+`'<Plug>(open-word-under-cursor)'` under `-u ~/.vim-timer` before the fix.
+**So if this is ever widened to `fe_vi` or `/usr/local/bin`, re-check `gx`** for
+every `-u` config that maps `g` (`rc/vim-help`, `rc/vim-genhtml`, `rc/vim-vroom`)
+and add `g:nogx` where needed.
+
+Widening later is one edit each: `fe_vi` hardcodes bare `"vim"` in **6** places, so
+give it a single `$vim` variable rather than six edits.
+
+**TRIAL CONFIRMED STARTED 2026-07-31 17:50.**  User bounced the timer via `resrc`
+(no fresh tcsh needed -- `resrc` re-sources the rc files, so the new alias took
+effect in the existing shell).  Old session logged `VimLeave` 17:50:27, new one
+`VimEnter pid=514482` at 17:50:42, so autocmds fire fine under 9.2.  The 12-day
+broken session's keystroke trail rotated correctly to `timer.keys.prev` (266 bytes).
+**How to check the running vim is the new one:** an AppImage shows up as **two**
+processes -- the launcher (`/home/buddy/local/vim/vim ...`) *and* the real binary at
+`/tmp/.mount_vim*/usr/bin/vim ...` -- plus a `fuse.Vim-*.AppImage` mount on
+`/tmp/.mount_vim*`.  So do NOT expect a single tidy `~/local/vim/vim` line from
+`ps`; seeing the `.mount_vim*` path is the positive signal, not a red flag.
+
+### The `-W` keylog CANNOT show the trigger sequence -- stop mining it
+
+Worth recording because three separate rounds (5/29, 7/19, 7/31) have gone hunting
+for the triggering byte sequence in `timer.keys.prev` and come back empty, and now
+we know that was structurally doomed.  Binary analysis of the 266-byte 12-day trail:
+
+- **Zero** raw `ESC [` sequences in the whole file (4 bare `ESC` bytes, which are
+  the user's own `<Esc>` presses).  Over 12 days that is impossible if raw terminal
+  bytes were being logged -- any arrow or function key would show one.
+- 13 `0x80` (K_SPECIAL) bytes: **7 x `0x80 FD 60`** and **6 x `0x80 'k' 'b'`**.
+  The latter is vim's *internal termcap* encoding of **Backspace** (not the raw 0x7F
+  /0x08 the terminal sends).  The former is a KS_EXTRA pseudo-key appearing exactly
+  where the idle `Heartbeat` lines are, i.e. **K_CURSORHOLD** -- a key that never
+  comes from a terminal at all.
+
+So the scriptout records keys **after** termcode translation, not raw input.  A
+modifyOtherKeys `CSI 27 ; .. ~` is precisely a sequence vim 8.2 *recognises* (that
+is the entire bug), so it would be logged in decoded internal form and never as
+`\e[27`.  **The absence of `\e[27` in the keylog is therefore not evidence of
+absence** -- and no amount of further keylog archaeology will surface the trigger.
+(Confidence: high.  Two independent proofs that the log is post-translation.)
+Implication: the keylog remains useful for *timing* (what was typed when, and the
+last-good-Ctrl-map boundary) but is the wrong instrument for identifying the
+trigger.  If we ever genuinely need the raw byte stream, it would take something
+outside vim -- a pty tap between screen and the terminal.
+
+**IMPORTANT about validating any of these:** a trial proves *compatibility*, not
+the *cure*.  Recurrence runs ~2 weeks, so only non-recurrence over several weeks
+is evidence, and the residual doubt about whether 9.x still flips the flag on an
+*unsolicited* sequence stays open until then.  **Keep the instrumentation.**  If it
+does recur on 9.x, the next lever is `set keyprotocol=` in **`rc/exrc`** (global)
+plus **`rc/vim-timer`** (because `-u` skips exrc).

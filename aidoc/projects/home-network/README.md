@@ -282,6 +282,7 @@ script's bare name.
 
 ### Keyboard / Input
 - **[keypad-colon-investigation.md](keypad-colon-investigation.md)**: OPEN investigation into the Shift+keypad-`.` = colon mapping on Haven. Establishes the physical key is **keycode 91** (NOT the long-assumed 129), explains the NumLock-dependent behavior, and documents the running `keymap-mon` watcher. **If Haven just crashed, the watcher died -- restart it** (instructions at the top of that doc).
+- **[summary:vim-control-key-map-bug.md](summary:vim-control-key-map-bug.md)**: OPEN. Long-running vim sessions silently stop firing **every** `<C-x>` mapping until restarted (hits the `timer` vim on Avalir and plain `vim -S` on Haven alike). Root cause is vim's sticky `seenModifyOtherKeys` flag (vim/vim#9014), fixed upstream by patch **9.0.0930**'s `'keyprotocol'` option; both boxes ship 8.2.3995. A vim **9.2 AppImage is ON TRIAL** at `~/local/vim/vim` from 2026-07-31, wired in via the `timer` alias, Avalir-only and timer-only. **Verdict due 2026-08-21 -- do NOT remove the `~/local/log/vimkeys/` instrumentation before then.** Read it before touching vim configs, the `timer` alias, or `rc/exrc`: it records several traps, including that `~/.exrc` (not `~/.vimrc`) is the global config, that adding a `~/.vimrc` would silently disable it, and that `local/tyr/` is a dead legacy host.
 
 ### Sync Maintenance
 - **[syncthing-troubleshooting.md](syncthing-troubleshooting.md)**: Symptom→fix guide for the Syncthing cluster (out-of-sync states, inotify-drop case studies, connectivity, `synudge` helper).

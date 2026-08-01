@@ -444,24 +444,84 @@ skill scans this file on load and surfaces due/pending items.
   a new folder definition on the receiving side and a per-device "send only"
   config on the phone. _(added 2026-05-25 during phone replacement session)_
 
-- **2026-08-16** — Vim control-key-map heisenbug: VERIFY the config workaround
-  held. CAUSE was identified 2026-07-19 as vim's `seenModifyOtherKeys` sticky-flag
-  bug (vim/vim#9014 / #11403, Ubuntu #1956062; fixed upstream PR #11413 / ~patch
-  9.0.0954; both boxes are pre-fix 8.2.3995). WORKAROUND APPLIED 2026-07-19:
-  active-disable of modifyOtherKeys in `rc/vim-timer` (`let &t_TI/&t_TE =
-  "\e[>4;0m"`), re-asserted on every `fake_timer` shell-out. Check `~/local/log/
-  vimkeys/timer-events.log` + any new `broken-*.txt` on/after this date: if NO
-  recurrence in ~4 weeks of the (now-restarted) timer vim, declare the fix good
-  and REMOVE the instrumentation (removal steps in the summary). If it DID recur,
-  the `CSI > 4 ; 0 m` isn't propagating through screen -- escalate to a
-  screen/emulator-level modifyOtherKeys disable, or upgrade vim past 9.0.0954.
-  STILL OPEN regardless: the plain `vim -S` (vim-session) case on Haven has no
-  synced config home (no `~/.vimrc`; normal vims run on defaults) -- decide
-  whether to add a repo-synced minimal `~/.vimrc` (source `defaults.vim` then
-  disable modifyOtherKeys) or a per-host `/etc/vim/vimrc.local`. See
-  `summary:vim-control-key-map-bug.md` (2026-07-19 sections) for the mechanism,
-  the getchar()=20 correction, and the applied fix.
-  _(added 2026-05-27, cause identified + workaround applied 2026-07-19 during the live-capture session)_
+- **2026-08-21**: Vim control-key-map heisenbug, CHECK whether the vim 9.2 trial
+  held. APPLIED 2026-07-31 (Avalir only, timer only): the vim 9.2.0881 AppImage
+  lives at `~/local/vim/vim` and the `timer` alias in `rc/tcshrc` now invokes it
+  explicitly instead of `vi`; `rc/vim-timer` gained `:let g:nogx = 1` to kill a
+  9.2 `gx`-vs-`g` mapping-prefix regression. Everything else on both boxes is
+  still distro 8.2, on purpose, so a recurrence in the timer is still meaningful.
+  **Trial confirmed started 2026-07-31 17:50** (old session `VimLeave` 17:50:27,
+  new `VimEnter pid=514482` 17:50:42), so the clock runs from then.
+  **How to check:** `~/local/log/vimkeys/timer-events.log` plus any new
+  `broken-*.txt`; also confirm the running timer vim is still the new binary. Note
+  an AppImage appears as **two** processes -- the launcher `/home/buddy/local/vim/vim`
+  AND the real binary at `/tmp/.mount_vim*/usr/bin/vim` -- plus a `fuse.Vim-*`
+  mount, so the `.mount_vim*` path is the positive signal, not a problem. If NO
+  recurrence: widen it (point `fe_vi` at the same binary -- note it hardcodes bare
+  `"vim"` in 6 places, so add one `$vim` variable -- and/or symlink
+  `/usr/local/bin/vim`, then repeat on Haven), and only THEN consider removing the
+  instrumentation. If it DID recur: the next lever is `set keyprotocol=` in
+  **`rc/exrc`** (global) and **`rc/vim-timer`** (because `-u` skips exrc); the
+  capture will also finally tell us whether 9.x still flips the flag on an
+  unsolicited sequence.
+  **Caution when widening:** re-check the `gx` regression for every `-u` config
+  that maps bare `g` (`rc/vim-help`, `rc/vim-genhtml`, `rc/vim-vroom`); plain vims
+  escape it only because `~/.exrc` leaves vim in `&cp` mode.
+  Background, and two escalation paths that are CLOSED so don't re-walk them:
+  (a) the `t_TI`/`t_TE` active-disable in `rc/vim-timer` is **inert** -- it was
+  confirmed live in the running process, but GNU screen silently **drops**
+  `CSI > 4 ; 0 m` (measured with a `script`-captured pty test), so it never
+  reached the terminal; and screen only sends the outer init string on *attach*,
+  which for the 8-month-old `base` session is ~never, so a screen-level
+  `termcapinfo is=` variant is not the easy win either;
+  (b) **`apt upgrade` will NOT fix it** -- the full `apt-get changelog vim`
+  mentions modifyOtherKeys only in 8.1.2261 (2019, unrelated) and never cites
+  #9014/#11403/#11413; every `-1ubuntu2.x` is CVE-only.
+  (c) a plain `apt upgrade` to `.34` is still worth doing for the CVEs, just not
+  for this bug.
+  Also settled 2026-07-31: the fix is patch **9.0.0930** (`'keyprotocol'`), NOT
+  "PR #11413 / 9.0.0954" as older notes said -- that PR was closed unmerged. And
+  the terminal stack (once TBD) is `SCREEN -S base`, a PPID-1 daemon with TWO
+  displays: local kitty 0.21.2 plus Haven (<haven-lan-ip>) over SSH at
+  `TERM=xterm-256color`. Also do NOT grab `ppa:jonathonf/vim` -- its newest jammy
+  build is 9.0.0749, i.e. *short* of the fix.
+  STILL OPEN separately: Haven is entirely uncovered by this trial (still 8.2), and
+  a global setting there would go in `rc/exrc`, NOT a new `~/.vimrc` -- creating one
+  would shadow and disable `~/.exrc`, which is what actually holds the global Ctrl
+  maps (`<C-Y>`, `<C-P>`, the `<C-C><C-x>` family).
+  See `summary:vim-control-key-map-bug.md`: the 2026-07-19 section for the
+  mechanism and the getchar()=20 correction, the 2026-07-31 sections for the
+  workaround disproof, the costed routes, and what was deployed.
+  _(added 2026-05-27, cause identified + workaround applied 2026-07-19, workaround
+  disproved / options re-scoped / vim 9.2 trial deployed 2026-07-31 during the
+  third live capture)_
+
+- **anytime**: Reconcile the screen `rc` files with the repo. User flagged this as
+  **"might be more complicated than you think"** and wants it done when there is
+  time and brainpower to spare, so do NOT treat it as a mechanical diff-and-merge.
+  What was observed 2026-07-31 while chasing the vim heisenbug:
+  - **`~/.screenrc.base` is a REAL FILE, not a symlink** (2151 bytes, mtime
+    2026-04-03), even though every sibling is symlinked into the repo:
+    `.claudewin`/`.sandbox`/`.vagrant` -> `local/avalir/rc/`, and
+    `.logs`/`.monitor`/`.push`/`.search`/`.vctools` -> `rc/`.  So the live `base`
+    layout is unversioned and has drifted.
+  - Drift vs `local/avalir/rc/screenrc.base`: **live-only** windows `haven`
+    (`ssh haven`), `ai-ce`, `ai-common`, `ai-cheops`, `ai-quin`, `ai-proj` (the last
+    five all `source .screenrc.claudewin` or `.sandbox`); **repo-only** windows `bc`,
+    `cloudfront`, `zadash`; plus one changed line, live `ssh nakama` vs repo
+    `ssh taaveren`.  The live file is clearly the newer/real one, so this is
+    "promote live into the repo", not "restore repo over live" -- but the repo-only
+    windows need a decision each (deliberately retired, or lost?).
+  - **Related dead-file trap:** `local/tyr/rc/screenrc.timer` had the keylog
+    instrumentation added to it in commit `8dc45bf`, but **tyr is a legacy host and
+    that file is not used on Avalir** -- Avalir's `screenrc.base` just does
+    `stuff "timer\015"`, i.e. it invokes the `timer` alias from `rc/tcshrc`, which is
+    the single source of truth.  That edit was wasted, and the summary doc has been
+    corrected.  Worth deciding whether `local/tyr/` should be pruned outright.
+  - Caution: the live `base` session dates from 2025-12-05, so editing any of this
+    changes only *future* sessions, and Avalir does not reboot. Don't expect to see
+    the effect without an explicit new screen session.
+  _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
 

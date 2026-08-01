@@ -11,6 +11,13 @@
 :" summary:vim-control-key-map-bug.md.  Drop this if we upgrade past vim 9.0.0954.
 :let &t_TI = "\e[>4;0m"
 :let &t_TE = "\e[>4;0m"
+:" vim 9.2's stock plugin/openPlugin.vim maps `gx` (normal AND visual), which would
+:" make our bare `g` below a mapping PREFIX and stall it for 'timeoutlen' (1s) on
+:" every press.  It only bites here, not in plain vims: openPlugin bails on `&cp`,
+:" and `~/.exrc` leaves vim compatible, whereas line 1 above sets nocompatible.
+:" `g:nogx` is the plugin's own opt-out and suppresses ONLY the gx maps (:Open and
+:" :Launch survive).  Harmless no-op on vim 8.2, which has no such plugin.
+:let g:nogx = 1
 :map g G
 :nmap Y y$
 :map <C-Y> :files<CR>
