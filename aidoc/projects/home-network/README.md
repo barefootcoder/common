@@ -139,6 +139,23 @@ may simply be "we turned it off on purpose, here's how to undo it":
   your way through tcsh.
 - **And per the section above: check `hostname` first. If you are already on the
   target box, skip `ssh` entirely and just run the command.**
+- **Set `SHELL=/bin/tcsh` when you drive tcsh from a Bash tool call, or you will
+  silently break the user's shell startup.** Your Bash has `SHELL=/bin/bash`.
+  `vc shell-complete` chooses its output syntax from `$ENV{SHELL}`, and
+  `~/.vctoolsrc` regenerates `~/.tcshrc.complete.vc` whenever `$?tcsh_reset` is
+  set, which **`resrc` always does**. So one `resrc` run from an agent shell
+  overwrites that file with *bash* completion code; every tcsh startup afterward
+  dies at `source $complete_file` with `Badly placed ()'s.`, which aborts
+  `.tcshrc` partway, so `~/.tcshrc.local` never gets sourced and `$CEROOT` plus
+  every CE alias silently vanish. Repair:
+  `env SHELL=/bin/tcsh ~/proj/VCtools/bin/vc shell-complete > ~/.tcshrc.complete.vc`.
+  Related: `tcsh -i -c` is NOT interactive enough to test rc changes (`$?prompt`
+  is false, so `bail_early` becomes `unknown` and `.tcshrc` jumps to `END` before
+  sourcing `~/.tcshrc.local`) -- use a pty, `script -qc 'tcsh -i' /dev/null`. And
+  note `$CEROOT`/`$CE_REMOTE_USERNAME` are *inherited* into your Bash from the
+  user's session, so seeing them set is NOT evidence that `tcshrc.local` ran;
+  probe with an alias instead, since aliases are not inherited. Full detail:
+  `summary:dataprinter-rc-version-split.md`.
 
 ### Linux Mint Filesystem Structure  
 - **UsrMerge implementation**: On Haven and Avalir (Linux Mint 21.1), these are symlinks:
@@ -343,6 +360,7 @@ letting any session use it).
 
 The following files contain summaries from previous AI collaboration sessions. These provide context for ongoing issues but should only be referenced when specifically relevant:
 
+- `summary:dataprinter-rc-version-split.md` - Aug 4-5 2026: killed a ~2.7-year-old warning (`*** WARNING *** rc file '/home/bburden/.dataprinter' doesn't look like a plain file. Skipping.`) that fired from every Perl script in the CE stack. Cause was two stacked incompatibilities: Data::Printer **0.x deliberately refuses a symlinked rc file** (and makeln symlinks everything in `rc/`), *and* the rc-file format changed incompatibly at 1.00, so no single file can serve both and each generation rejects the other's format loudly. Not personal-vs-work as assumed: **only CE's stack is 0.x** (pinned to 0.39 in `etc/archer-boot/dists.yaml`); personal perlbrew AND archer-boot are all 1.x. Fix keeps both formats in `conf/` and points `$DATAPRINTERRC` at the right one: 1.x default in `rc/tcshrc`, repointed to 0.x by `local/avalir/rc/tcshrc.local` when cwd is `$CEROOT` or below (re-evaluated by both `vcd` and `resrc`, since both re-source `~/.tcshrc`). No work-repo change, no makeln change. Doc also records the `$SHELL`/`vc shell-complete` trap that bit during the session, several tcsh limitations (no `-ef`, no `:A`, `$?x` does not short-circuit), and an unanchored-prefix bug in archer-boot's `contains`.
 - `summary:vagrant-sandbox-readonly-root-fsck.md` - June 29 2026: the **local Vagrant dev sandbox** (`avalir-dev-sandbox`, NOT quin) came up with root mounted **read-only**, so every `ssh-sandbox` action failed ("Read-only file system": perl-locallib `ambiguous redirect` storm, `/etc`/`/home`/`/tmp` write failures, dead ssh-agent). Cause: a prior unclean VM shutdown set ext4's error flag (`dumpe2fs` = `clean with errors`); with `errors=remount-ro` the FS stays ro until an fsck clears it, and the boot's preen-mode fsck bailed on a corrupted orphan-inode list and dropped to the initramfs BusyBox shell (so `vagrant up` timed out -- but the VM kept running). Two diagnostic red herrings noted (aliased `mount` defeating `grep ' / '`; a broad dmesg grep's 1865 benign hits vs 0 real FS errors). Fix: drive the headless console with `VBoxManage controlvm <vm> screenshotpng` (to `~/docs/ai/screenshots/`, agent-readable) + `keyboardputstring`/`keyboardputscancode 1c 9c`, run `e2fsck -fy /dev/mapper/vagrant--vg-root`, `exit` to resume boot -> clean `rw` root. Doc covers the reusable headless-fsck recipe, the auto-mode classifier gate on `-fy`, why the agent "failure" via `vagrant ssh -c` is a test artifact, data safety (vg-root holds only OS+locallib+dev MySQL; real work is on vboxsf shares), and the `vagrant destroy && up` alternative.
 - `summary:ssh-remote-view-color-loss.md` - June 10 2026: Claude Code's submitted-prompt background tint (256-color index 237, a dark grey) renders crisply when a `screen` session is viewed locally but collapses into the background when the *same* session is reattached over `ssh` from another box: symmetric (local good / remote bad, in both directions), and visible even on an already-typed prompt, because it is purely a display-of-stored-cells difference, not anything Claude re-queries per view. Ruled out the OSC-11 / theme-detection and truecolor-quantization trails (the fill is a plain 256-*indexed* color, confirmed via `tmux capture-pane -e`). Root cause: `TERM` forced to colorless `vt100` on the ssh-attached display, by TWO synced layers: `rc/login`'s unconditional `set term=vt100` (fires on interactive login shells, not on local non-login kitty shells or `ssh host cmd`), and `bin/myterm`'s `faux_cmd="env TERM=vt100"` prepended before any `ssh`/`cessh` (forwarding `vt100` from the start, which is why fixing only `rc/login` left `termstart`-launched windows broken). Fix: gate the `rc/login` fallback to keep a real inherited `TERM`; make `myterm` pick `TERM` per emulator (`kitty`/`urxvt`/`gnome-terminal` get `xterm-256color`, Eterm/others keep `vt100`). Also corrects the now-falsified "faux_term ... actually an improvement" note in `summary:claude-code-terminal-corruption.md`.
 - `summary:phone-music-playlist-sync.md` - May 27 2026: pushed `peaceful.m3u` (21 tracks) from Haven onto the Pixel 4a and got it playing as an ordered playlist in the phone's "Music Player" app (`mp3.music.download.player.music.search`). Documents the reusable song-push recipe (`adb push` to `/sdcard/Music/` + `content call scan_volume`), the app's playlist model (own private SQLite DB, no m3u import, ignores MediaStore playlists), the full set of ruled-out non-root DB-write avenues (root / `run-as` / `adb backup` all dead on Android 13, no exported provider), and the key finding: the playlist's track ORDER survived in the app's cloud-restored DB from the old phone, so selecting all songs and "Add to playlist" slotted them into the remembered order automatically. Limitation: that only works for playlists the old phone already knew — new ones need manual ordering or a different player (TODO captured).
@@ -467,6 +485,17 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **`$DATAPRINTERRC` is now set in every interactive tcsh (2026-08-05):** there is
+  no `~/.dataprinter` any more. `rc/dataprinter` moved to `conf/dataprinter-1.x`
+  and the pre-1.0 format came back as `conf/dataprinter-0.x`; `rc/tcshrc` sets the
+  1.x file as the default and `local/avalir/rc/tcshrc.local` repoints it at the
+  0.x file when cwd is `$CEROOT` or below. This fixed a ~2.7-year-old warning
+  from every CE Perl script. **If you are touching `rc/tcshrc`, `tcshrc.local`,
+  or makeln's `rc/` loop, know that the ordering is load-bearing** (default
+  early, repoint later via the `.tcshrc.local` source) and that DP 0.x rejects a
+  symlinked, group-writable, or not-owned-by-you rc file with three *different*
+  warnings. Details, plus the `$SHELL`/`vc shell-complete` trap that broke shell
+  startup mid-session: `summary:dataprinter-rc-version-split.md`.
 - **Haven notification popups silently dead for 31 hours; guard reworked into a
   self-heal (2026-07-29):** Avalir was blinking but no zenity alert fired on
   Haven. Cause: an alert popup created 2026-07-27 18:35 never got its

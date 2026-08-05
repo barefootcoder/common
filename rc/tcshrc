@@ -145,6 +145,7 @@ setenv PRINTER hp4000
 setenv T3_WORKGROUP Barefoot
 setenv T3_USER buddy
 setenv CDA_EXCLUDE /usr/src/kernels:/export/arc/laptop/hold
+setenv DATAPRINTERRC ~/common/conf/dataprinter-1.x						# using 1.x file (works for everything except CE)
 
 alias pd pushd
 alias cda 'cd "`$HOME/bin/cda \!*`"'

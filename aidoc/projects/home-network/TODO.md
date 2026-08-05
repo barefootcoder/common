@@ -5,6 +5,31 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Fix the unanchored prefix match in archer-boot's `contains`
+  (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` means
+  `contains ~/workproj/CE ~/workproj/CE-mounted` returns **true**, and
+  `CE-mounted` is a real (if empty) sibling; `archer-boot` vs `archer-boot-host`
+  vs `archer-boot-mounted` is the same shape. `discover-project` in `launch` uses
+  `contains`, so this is a latent project misattribution, not just cosmetic.
+  **Do NOT just anchor it to `"$dir"/*`**: that trades one bug for another,
+  because with `dir=/` the anchored form stops matching anything (`/` is the one
+  canonical path that legitimately ends in a slash, so you get `//*`). Verified
+  both behaviors. Correct fix strips a trailing slash from `$dir` before
+  appending one, or special-cases `/`. User said they'd hand this to a separate
+  agent. Background: `summary:dataprinter-rc-version-split.md`. _(added
+  2026-08-05 during the Data::Printer rc-file version-split work)_
+
+- **anytime**: Remove the now-dangling `~/.dataprinter` symlink on the hosts
+  other than Avalir: **Haven**, the **Vagrant dev sandbox**, and the work hosts
+  (earl / faye / any live CE box). `rc/dataprinter` moved to `conf/` on
+  2026-08-05, so makeln no longer creates that symlink, but it does not remove
+  the existing one either. Harmless if forgotten (the link dangles, `-e` is
+  false, and DP skips a nonexistent rc file silently), which is why this is
+  cleanup rather than a fix. Just `rm ~/.dataprinter`. Note Haven is personal
+  (only 1.x stacks) so it needs nothing further; the `$DATAPRINTERRC` default
+  from `rc/tcshrc` covers it. See `summary:dataprinter-rc-version-split.md`.
+  _(added 2026-08-05 during the Data::Printer rc-file version-split work)_
+
 - **anytime**: Drop the pointless `sudo -H -u buddy -i` from Haven's notification
   cron line in `conf/crontab/haven.cron`. The crontab is already buddy's, so the
   `sudo` re-becomes the user it already is; the `-i` then spawns a **login tcsh**,

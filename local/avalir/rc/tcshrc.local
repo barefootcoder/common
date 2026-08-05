@@ -2,6 +2,14 @@ setenv CE_REMOTE_USERNAME bburden
 setenv CEROOT ~/workproj/CE
 setenv CHEOPSROOT ~/workproj/cheops
 
+# CE uses Data::Printer 0.x, so switch the config
+# (`realpath` trick from archer-boot's `contains`)
+set _p=(`realpath -m $CEROOT $cwd`)
+if ( "$_p[2]"/ =~ "$_p[1]"/* ) then
+	setenv DATAPRINTERRC ~/common/conf/dataprinter-0.x
+endif
+unset _p
+
 alias cessh $CEROOT/devtools/cessh
 alias cescp $CEROOT/devtools/cescp
 
