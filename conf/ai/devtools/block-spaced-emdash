@@ -1,20 +1,39 @@
 #! /usr/bin/env perl
 #
-# block-spaced-emdash -- Claude Code PreToolUse hook for Write/Edit.
+# block-spaced-emdash: Claude Code PreToolUse hook for Write/Edit.
 #
-# Rejects any file write whose new content puts whitespace next to an em-dash
-# glyph (U+2014).  Closing em-dashes up tight is a hard, universal rule (see the
-# "Writing Style" section of the global CLAUDE.md); this hook enforces it so
-# agents stop leaving space-padded em-dashes behind for the user to clean up.
+# Rejects any file write that space-pads an em-dash.  Closing em-dashes up tight
+# is a hard, universal rule (see the "Writing Style" section of the global
+# CLAUDE.md); this hook enforces it so agents stop leaving space-padded dashes
+# behind for the user to clean up.
 #
-# It targets ONLY the em-dash glyph adjacent to whitespace.  Spaced en-dashes
-# (U+2013, which ARE meant to be spaced, for number ranges) and ASCII "--" are
-# deliberately left alone, so false positives are essentially nil.
+# There are two ways to get this wrong, and the hook checks both:
+#
+#   1.  The GLYPH, U+2014, with whitespace beside it.  Unambiguous: flagged
+#       anywhere, in any file.  (Spaced en-dashes, U+2013, ARE meant to be
+#       spaced for number ranges, and are left alone.)
+#
+#   2.  ASCII "--" with whitespace beside it, which is the spelling used in
+#       code comments, POD, and commit messages.  This one needs care, because
+#       a spaced "--" is also legitimate syntax: the end-of-options separator
+#       (`cmd -- args`), bash's `set --`, an indented SQL comment.  Two rules
+#       keep the false positives away:
+#
+#         a. Only PROSE POSITIONS are examined: comment lines, POD, Template
+#            Toolkit comments, and markdown outside fenced blocks.  Real command
+#            lines in a script are never looked at.
+#         b. Backtick-quoted spans are stripped first.  A literal command line
+#            belongs in backquotes anyway (also per the global CLAUDE.md), so
+#            anything inside them is code, and whatever survives is prose.
+#
+#       So `cmd -- args` inside backticks passes, while a bare prose dash does
+#       not.  If a genuine command line gets flagged, the fix is the one that
+#       was wanted regardless: put it in backquotes.
 #
 # Hook protocol:
 #   stdin:  JSON { tool_name, tool_input: { file_path, content|new_string } }
 #   exit 0: allow the tool call (also the fail-open path for anything unparseable
-#           or unrecognized -- a style hook must never be why a write is lost)
+#           or unrecognized: a style hook must never be why a write is lost)
 #   exit 2: block it; the message on stderr is fed back to the agent to retry
 
 use 5.14.0;
@@ -43,29 +62,128 @@ elsif ($tool eq 'Edit')  { $content = $input->{new_string} }
 else                     { exit 0 }                            # not our concern
 exit 0 unless defined $content && length $content;
 
+my $file  = $input->{file_path} // '';
+my @lines = split /\n/, $content, -1;
+
+binmode STDERR, ':encoding(UTF-8)';
+
+
+##############################
+# CHECK 1: the em-dash glyph #
+##############################
+
 # A space-padded em-dash: whitespace immediately before or after U+2014.
 my $spaced = qr/ \s \x{2014} | \x{2014} \s /x;
-exit 0 unless $content =~ $spaced;
-
-# Collect a few offending lines so the fix is obvious.
-binmode STDERR, ':encoding(UTF-8)';
-my @lines = split /\n/, $content, -1;
-my @hits;
-for my $i (0 .. $#lines)
+if ($content =~ $spaced)
 {
-    next unless $lines[$i] =~ $spaced;
-    my $text = $lines[$i];
-    $text = substr($text, 0, 117) . '...' if length $text > 120;
-    push @hits, sprintf('  line %d: %s', $i + 1, $text);
-    last if @hits >= 4;
+    complain(
+        "this write puts whitespace next to an em-dash (the \x{2014} glyph)",
+        grep_hits( sub { $_[0] =~ $spaced } ),
+    );
 }
-my $file  = $input->{file_path} // '(unknown file)';
-my $shown = join "\n", @hits;
 
-print STDERR <<"MSG";
-Blocked: this write puts whitespace next to an em-dash (the \x{2014} glyph) in
-$file.  An em-dash must NEVER be space-padded, in any context, ever: close it up
-tight against the words it joins.
+
+###############################
+# CHECK 2: ASCII "--" in prose #
+###############################
+
+# Between two non-space characters, i.e. `word -- word`.  Anchoring on \S at
+# both ends is what lets an indented SQL comment (`    -- note`) through: there
+# the dashes open the line rather than joining two words.
+my $ascii = qr/\S \s+ -- \s+ \S/x;
+
+if ( my @hits = grep_hits( \&prose_line_with_ascii_dash ) )
+{
+    complain('this write space-pads an ASCII "--" in prose', @hits);
+}
+
+exit 0;
+
+
+##############
+# HELPERS    #
+##############
+
+# Walk the new content, collecting up to four offending lines so the fix is
+# obvious.  The callback gets ($text, $lineno) and says whether it offends.
+sub grep_hits
+{
+    my ($offends) = @_;
+
+    my @hits;
+    for my $i (0 .. $#lines)
+    {
+        next unless $offends->($lines[$i], $i + 1);
+        my $text = $lines[$i];
+        $text = substr($text, 0, 117) . '...' if length $text > 120;
+        push @hits, sprintf('  line %d: %s', $i + 1, $text);
+        last if @hits >= 4;
+    }
+    return @hits;
+}
+
+# Is this line a prose position, and does the prose part carry a spaced "--"?
+# State (fenced blocks, POD, TT comments) is tracked across calls, since
+# grep_hits walks the lines in order.
+{
+    my ($in_fence, $in_pod, $in_tt_comment) = (0, 0, 0);
+
+    sub prose_line_with_ascii_dash
+    {
+        my ($line) = @_;
+
+        my $prose;
+        if ( $file =~ /\.(?:md|markdown|txt)$/i )
+        {
+            # a fenced block is code wholesale; the fence lines themselves too
+            if ( $line =~ /^\s*```/ )
+            {
+                $in_fence = !$in_fence;
+                return 0;
+            }
+            $prose = !$in_fence;
+        }
+        else
+        {
+            # POD runs from any =directive to =cut.  On an Edit we only see a
+            # fragment, so this catches POD only when the fragment carries its
+            # own directives: deliberately partial rather than clever.
+            $in_pod = 1 if $line =~ /^=\w+/;
+            $in_pod = 0 if $line =~ /^=cut\b/;
+
+            # Template Toolkit comments: [%# ... %], frequently multi-line.
+            # Gated on the extension: `[%#` is unremarkable text elsewhere (a
+            # Perl string, a doc example), and treating it as a comment opener
+            # there turns ordinary code into a false positive.
+            my $was_tt = 0;
+            if ( $file =~ /\.tt2?$/i )
+            {
+                $in_tt_comment = 1 if $line =~ /\[%-?#/;
+                $was_tt        = $in_tt_comment;
+                $in_tt_comment = 0 if $in_tt_comment and $line =~ /-?%\]/;
+            }
+
+            $prose = $in_pod || $was_tt || $line =~ m{^\s*(?: \# | // )}x;
+        }
+        return 0 unless $prose;
+
+        # Backticks mark code; whatever is left is prose.
+        ( my $stripped = $line ) =~ s/`[^`]*`//g;
+        return $stripped =~ $ascii;
+    }
+}
+
+sub complain
+{
+    my ($what, @hits) = @_;
+
+    my $where = $file || '(unknown file)';
+    my $shown = join "\n", @hits;
+
+    print STDERR <<"MSG";
+Blocked: $what in
+$where.  An em-dash must NEVER be space-padded, in any context, ever: close it
+up tight against the words it joins.
 
 $shown
 
@@ -77,6 +195,10 @@ depends on the file:
 Often a colon reads better than an em-dash anyway: consider "word: rest".
 (En-dashes, U+2013, for number ranges like "2 \x{2013} 5", ARE meant to be
 spaced and are fine.)
+
+If one of the lines above is a real COMMAND LINE rather than prose, the fix is
+to put it in backquotes -- which is wanted anyway, and makes this hook skip it.
 MSG
 
-exit 2;
+    exit 2;
+}
