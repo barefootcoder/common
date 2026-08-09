@@ -159,23 +159,32 @@ skill scans this file on load and surfaces due/pending items.
   partitions in the firmware-update item above -- freeing one does not help the
   other. _(added 2026-06-28 during the QNAP/Nakama email scan)_
 
-- **2026-07-30** — Run the bi-weekly QNAP/Nakama mail review: `qnap-mail-check`
-  (on Haven, or from any box -- it re-execs to Haven). Triage anything it surfaces
-  (security advisories, device Critical/storage/network/power alerts); the routine
-  IHM + marketing noise is auto-suppressed. **RECURRING -- re-arm on completion:**
-  when done, move this to Done with the completion date AND re-add a fresh copy
-  dated +14 days (`date -d '+14 days' +%F`). Interval rationale: QNAP advisories
-  land roughly every 1-2 weeks, so bi-weekly still catches each batch about once;
-  **extended weekly -> bi-weekly on 2026-07-16** after two consecutive routine
-  checks (2026-07-07, 2026-07-16) came back with nothing actionable and the box
-  stays non-internet-exposed. **Cadence is coupled to exposure, not the clean
-  streak:** bi-weekly is fine while Nakama stays non-internet-exposed (confirmed
-  not exposed 2026-06-28); TIGHTEN back toward weekly the moment intentional
-  exposure is turned on (the pre-auth QTS CVEs start mattering in real time then).
+- **2026-08-23**: Run the bi-weekly QNAP/Nakama mail review: `qnap-mail-check`
+  (on Haven, or from any box, since it re-execs to Haven). Triage anything it
+  surfaces (security advisories, device Critical/storage/network/power alerts);
+  the routine IHM + marketing noise is auto-suppressed. **RECURRING, re-arm on
+  completion:** when done, move this to Done with the completion date AND re-add
+  a fresh copy dated +14 days (`date -d '+14 days' +%F`). Interval rationale:
+  QNAP advisories land roughly every 1-2 weeks, so bi-weekly still catches each
+  batch about once; **extended weekly -> bi-weekly on 2026-07-16** after two
+  consecutive routine checks (2026-07-07, 2026-07-16) came back with nothing
+  actionable and the box stays non-internet-exposed. **Cadence is coupled to
+  exposure, not the clean streak:** bi-weekly is fine while Nakama stays
+  non-internet-exposed (confirmed not exposed 2026-06-28); TIGHTEN back toward
+  weekly the moment intentional exposure is turned on (the pre-auth QTS CVEs
+  start mattering in real time then).
+  **Worth verifying next run:** the 2026-08-09 check saw ZERO QNAP security
+  advisories across a 24-day window, against a stated cadence of one batch every
+  1-2 weeks. Most likely just a quiet stretch, and the pipeline demonstrably
+  worked on 2026-06-28 (it surfaced QSA-26-10/17/35), so this is an observation
+  rather than a finding. But a second consecutive advisory-free run would start
+  to suggest the advisories stopped arriving in this mailbox rather than stopped
+  being published: cross-check <https://www.qnap.com/en/security-advisories>
+  directly if so, since a silently dead feed on a box still running CVE-affected
+  QTS 5.2.7 is the expensive failure mode.
   Better long-term: wire it to a Haven cron that only pings on actionable items
   and retire this recurring item. _(added 2026-06-28 during the QNAP/Nakama email
-  scan; last re-armed 2026-07-16 after the 2026-07-16 run completed, cadence
-  extended to bi-weekly same day)_
+  scan; last re-armed 2026-08-09 after the 2026-08-09 run completed)_
 
 - **anytime** — Confirm the "Reset Window Manager" panel launcher actually runs
   the new `/usr/local/sbin/fix-wm` rather than the cached old `marco --replace`.
@@ -587,6 +596,28 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-08-09~~: Bi-weekly QNAP/Nakama mail review (was the dated 2026-07-30
+  item; ran 10 days late). **DONE; nothing actionable.** Ran `qnap-mail-check`
+  authoritatively on Haven; last-check pointer advanced 2026-07-16T14:23 ->
+  2026-08-09T04:37. 55 messages in the window, **all noise**: 48 IHM disk-health
+  scans and 7 QNAP marketing pieces, all auto-suppressed. No security advisories,
+  no Critical Log Alerts, no storage/network/power alerts. Because the firmware
+  item flags this box as running CVE-affected QTS 5.2.7, the classifier's
+  "nothing actionable" verdict was not taken on trust: a second `--no-update
+  --all --since 2026-07-16` pass showed all 57 raw messages, confirming the
+  marketing bucket held only product launches, awards, and a cybersecurity-survey
+  sweepstakes, with no misfiled advisory. Two observations worth carrying: the
+  IHM scans report the single 4TB disk **healthy on every one of ~25 daily runs**
+  (reassuring given there is no redundancy), and **no storage-threshold alert
+  fired at all** this window, the first clean stretch since the Apr 4 -> Jun 20 ->
+  Jun 28 series, which weakly suggests free space is no longer bouncing across
+  80% (not conclusive: QNAP may only alert on a crossing, not continuously). The
+  zero-advisory result is flagged on the re-armed item for confirmation next run.
+  Re-armed for 2026-08-23; cadence held at bi-weekly, since the box remains
+  non-internet-exposed and that is what the interval is coupled to. _(added
+  2026-06-28 during the QNAP/Nakama email scan, completed 2026-08-09 during the
+  x-aidoc-project session)_
 
 - ~~2026-07-16~~ — Removed the redundant explicit weekly/monthly Timeshift cron
   creates from `conf/crontab/haven-timeshift.cron-d` (the `--tags W` 04:43-Sun and
