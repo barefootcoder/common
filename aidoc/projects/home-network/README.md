@@ -809,6 +809,47 @@ coming), the space-before-italics bug `mdless` filters will never be fixed
 upstream, and if a future glibc ever bit-rots the binary we'd switch viewers
 (glow is the fallback). Full detail in the TODO Done entry for 2026-06-08.
 
+### splatmoji-extra-emoji
+`bin/splatmoji-extra-emoji` (Perl, core-only) regenerates
+`conf/splatmoji/extra.tsv`, the supplemental emoji database for the **splatmoji**
+picker bound to `Super`+keypad-`+` on Haven and Avalir (MATE custom keybinding
+`custom5`, action `/bin/splatmoji copypaste`).
+
+**Why it exists:** splatmoji's bundled `en.tsv` is frozen at **Emoji 12.0
+(2019)** and upstream has stopped releasing (the installed 1.2.0 came from a
+hand-installed .deb, no repo behind it, so `apt` offers no upgrade). Everything
+added since was simply unreachable from the picker. The generated file adds the
+**934** missing emoji, built from Unicode's `emoji-test.txt` plus the CLDR
+annotation data.
+
+**Deployment**: `makeln` symlinks the whole `conf/splatmoji` directory in as
+`~/.local/share/splatmoji/data/custom`, so the file is committed once and both
+boxes get it through Syncthing. Verified live on both 2026-08-09.
+
+**Two traps worth remembering:**
+- **A `.tsv` directly in `~/.local/share/splatmoji/data/` is silently ignored.**
+  `/usr/bin/splatmoji` globs that directory as `data/**/*.tsv` but sets only
+  `shopt -s nullglob`, never `globstar`, so `**` degrades to a plain `*` and the
+  pattern really means `data/*/*.tsv`. Files must sit one directory down, which
+  is the entire reason makeln links the directory in as `custom/` rather than
+  linking the files into `data/`.
+- **splatmoji concatenates its data files without deduplicating**, so anything
+  present in both the bundled and the supplemental database shows up twice in
+  the picker. The generator excludes the bundled set by default for exactly this
+  reason; run it on a box that has splatmoji installed so that comparison is
+  real. (The picker's history file duplicates entries too, but that is by
+  design: recently-used pins to the top.)
+
+**Known gap**: 74 of the 934 reference glyphs `fonts-noto-color-emoji` **2.038**
+lacks and so render as boxes: Emoji 16.0/17.0 additions (🫆 fingerprint, 🪾
+leafless tree, 🫩 face with bags under eyes) plus the 60 skin-tone permutations
+of E17.0's "people wrestling". Font gap, not a data problem, and jammy-updates
+carries **2.047** which should light most of them up (see TODO). The entries were
+left in deliberately so a font upgrade fixes them with no regeneration.
+
+Full detail, including the file format for hand-adding your own entries
+(kaomoji, ASCII art, canned strings), is in `conf/splatmoji/README.md`.
+
 ### parse-nakama-alerts.pl
 Parses QNAP Nakama email alerts to extract the actual alert messages from MIME-encoded emails.
 

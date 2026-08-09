@@ -233,6 +233,23 @@ then
 	fi
 fi
 
+# splatmoji supplemental emoji data
+# its bundled database stops at Emoji 12.0 (2019), so conf/splatmoji carries
+# everything added since; see conf/splatmoji/README.md
+# NOTE: the whole directory gets linked in as `custom` rather than linking the
+# .tsv files straight into data/ because splatmoji globs data/**/*.tsv without
+# ever setting `shopt -s globstar`: that pattern therefore acts as data/*/*.tsv,
+# and a .tsv sitting directly in data/ is silently ignored
+if [[ $MACHINE_TYPE != "vagrant" && $MACHINE_TYPE != "ec2"* ]]
+then
+	splatmoji_src=$mydir/conf/splatmoji
+	if [[ -d $splatmoji_src ]]
+	then
+		[[ -d ~/.local/share/splatmoji/data ]] || mkdir -p ~/.local/share/splatmoji/data
+		make_smart_dirlink $splatmoji_src $HOME/.local/share/splatmoji/data/custom
+	fi
+fi
+
 [[ $TCSHRC_DEBUG ]] && echo "mklnDEBUG: constructed special rc's"
 
 # for bin, what we really want is for the whole directory to be symlinked

@@ -1,0 +1,247 @@
+#!/usr/bin/env perl
+
+# splatmoji-extra-emoji: generate a supplemental emoji database for splatmoji.
+#
+# splatmoji ships its own emoji database, but that database is frozen at
+# Emoji 12.0 (2019) and upstream is no longer publishing releases, so every
+# emoji added since is simply absent from the picker: 13.0's boomerang and
+# smiling-face-with-tear, 14.0's melting face, 15.0's pink heart, and so on.
+# This regenerates the missing slice from the authoritative upstream data and
+# emits it in splatmoji's own TSV format.
+#
+# Sources (all fetched fresh; nothing is vendored):
+#   * Unicode's emoji-test.txt:      the canonical RGI emoji list, in the
+#                                    standard's own display order
+#   * CLDR annotations (en):         search keywords plus the spoken name
+#   * CLDR annotationsDerived (en):  ditto, for derived sequences (skin-tone
+#                                    variants, ZWJ families, ...)
+#
+# By default the output EXCLUDES anything splatmoji already bundles, because
+# splatmoji concatenates its data files without deduplicating: an emoji present
+# in both databases would show up twice in the picker.
+#
+# The generated file is meant to be committed (see conf/splatmoji/), so the
+# network is only needed when regenerating, not when deploying.
+#
+# Usage:
+#   splatmoji-extra-emoji [--output FILE] [--all] [--bundled FILE] [--cache DIR]
+#
+#     --output FILE, -o   write the TSV here (default: stdout)
+#     --all, -a           emit the complete RGI set rather than only what is
+#                         missing from the bundled database
+#     --bundled FILE      the bundled database to diff against
+#                         (default: /usr/share/splatmoji/data/emoji/en.tsv)
+#     --cache DIR         download into DIR and reuse anything already there,
+#                         instead of a throwaway temp dir
+#     --help, -h          this message
+
+use 5.014;
+use warnings;
+use autodie;
+
+use Getopt::Long;
+use JSON::PP;
+use File::Temp qw< tempdir >;
+use File::Spec;
+
+my $ME = 'splatmoji-extra-emoji';
+
+my $BUNDLED_DEFAULT = '/usr/share/splatmoji/data/emoji/en.tsv';
+
+my %SOURCE =
+(
+	'emoji-test.txt'  => 'https://unicode.org/Public/emoji/latest/emoji-test.txt',
+	'annotations'     => 'https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/'
+	                     . 'cldr-annotations-full/annotations/en/annotations.json',
+	'derived'         => 'https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/'
+	                     . 'cldr-annotations-derived-full/annotationsDerived/en/annotations.json',
+);
+
+
+my ($output, $all, $bundled, $cachedir, $help);
+GetOptions
+(
+	'output|o=s' => \$output,
+	'all|a'      => \$all,
+	'bundled=s'  => \$bundled,
+	'cache=s'    => \$cachedir,
+	'help|h'     => \$help,
+) or usage(2);
+usage(0) if $help;
+
+$bundled //= $BUNDLED_DEFAULT;
+
+
+my $dir = $cachedir // tempdir(CLEANUP => 1);
+mkdir $dir unless -d $dir;
+
+my %file = map { $_ => fetch($SOURCE{$_}, File::Spec->catfile($dir, $_)) } keys %SOURCE;
+
+my @rgi      = parse_emoji_test($file{'emoji-test.txt'});
+my $keywords = read_annotations($file{annotations}, $file{derived});
+my $already  = $all ? {} : read_bundled($bundled);
+
+my @rows;
+my $unannotated = 0;
+foreach my $emoji (@rgi)
+{
+	next if $already->{ normalize($emoji->{chars}) };
+
+	my $kw = keywords_for($keywords, $emoji);
+	++$unannotated unless $kw->{annotated};
+	push @rows, [ $emoji->{chars}, $kw->{text} ];
+}
+
+my $out;
+if (defined $output)
+{
+	open $out, '>', $output;
+}
+else
+{
+	$out = \*STDOUT;
+}
+binmode $out, ':encoding(UTF-8)';
+print $out "$_->[0]\t$_->[1]\n" foreach @rows;
+close $out if defined $output;
+
+binmode STDERR, ':encoding(UTF-8)';
+printf STDERR "%s: %d emoji in the current standard, %d already bundled, %d written%s\n",
+		$ME, scalar @rgi, scalar keys %$already, scalar @rows,
+		defined $output ? " to $output" : '';
+printf STDERR "%s: %d had no CLDR keywords; fell back to the Unicode name alone\n", $ME, $unannotated
+		if $unannotated;
+
+
+sub usage
+{
+	my $exit = shift;
+	my $fh = $exit ? \*STDERR : \*STDOUT;
+	# the usage message is the leading comment header, minus its comment markers
+	open my $self, '<', $0;
+	while (<$self>)
+	{
+		next unless /^#/;
+		next if $. == 1;
+		s/^# ?//;
+		print $fh $_;
+	}
+	close $self;
+	exit $exit;
+}
+
+
+sub fetch
+{
+	my ($url, $dest) = @_;
+
+	# a cached copy is good enough; --cache exists precisely to avoid refetching
+	return $dest if -s $dest;
+
+	my $rc = system('curl', '-sSfL', '--max-time', 120, '-o', $dest, $url);
+	die("$ME: could not download $url\n") if $rc != 0;
+	die("$ME: downloaded $url but it was empty\n") unless -s $dest;
+
+	return $dest;
+}
+
+
+# The canonical emoji list, in the standard's own order.  Only "fully-qualified"
+# sequences are real keyboard-ready emoji; the minimally-qualified and unqualified
+# variants in this file are the same emoji missing their variation selectors, and
+# emitting those too would just seed the picker with near-duplicates.
+sub parse_emoji_test
+{
+	my $path = shift;
+
+	open my $fh, '<:encoding(UTF-8)', $path;
+	my @emoji;
+	while (<$fh>)
+	{
+		next unless /^([0-9A-Fa-f][0-9A-Fa-f ]*?)\s*;\s*fully-qualified\s*#\s*\S+\s+E[\d.]+\s+(.*?)\s*$/;
+		my ($codes, $name) = ($1, $2);
+		push @emoji, { chars => join('', map { chr hex } split ' ', $codes), name => $name };
+	}
+	close $fh;
+
+	die("$ME: found no emoji in $path; upstream format may have changed\n") unless @emoji;
+	return @emoji;
+}
+
+
+# CLDR keys sequences inconsistently with respect to the U+FE0F variation
+# selector, and so does splatmoji's bundled file, so every lookup and every
+# comparison goes through this.
+sub normalize
+{
+	my $s = shift;
+	$s =~ s/\x{FE0F}//g;
+	return $s;
+}
+
+
+sub read_annotations
+{
+	my @paths = @_;
+
+	my %kw;
+	foreach my $path (@paths)
+	{
+		open my $fh, '<:raw', $path;
+		my $json = do { local $/; <$fh> };
+		close $fh;
+
+		my $data = decode_json($json);
+		# the two files nest their payload under different top-level keys
+		my ($root) = grep { ref $data->{$_} eq 'HASH' } keys %$data;
+		my $ann = $data->{$root}{annotations}
+				or die("$ME: no annotations found in $path; upstream format may have changed\n");
+
+		while (my ($cp, $entry) = each %$ann)
+		{
+			$kw{ normalize($cp) } = [ @{ $entry->{default} // [] }, @{ $entry->{tts} // [] } ];
+		}
+	}
+
+	return \%kw;
+}
+
+
+sub keywords_for
+{
+	my ($keywords, $emoji) = @_;
+
+	my $found = $keywords->{ normalize($emoji->{chars}) };
+	# the Unicode name goes in regardless, so every emoji stays findable by it
+	# even when CLDR has nothing to say
+	my @all = ( @{ $found // [] }, $emoji->{name} );
+
+	my %seen;
+	my @kw = grep { !$seen{lc $_}++ } sort { lc($a) cmp lc($b) } @all;
+
+	return { text => join(', ', @kw), annotated => defined $found };
+}
+
+
+sub read_bundled
+{
+	my $path = shift;
+
+	unless (-s $path)
+	{
+		warn("$ME: no bundled database at $path; emitting the complete set\n");
+		return {};
+	}
+
+	open my $fh, '<:encoding(UTF-8)', $path;
+	my %have;
+	while (<$fh>)
+	{
+		chomp;
+		my ($emoji) = split /\t/;
+		$have{ normalize($emoji) } = 1 if defined $emoji and length $emoji;
+	}
+	close $fh;
+
+	return \%have;
+}

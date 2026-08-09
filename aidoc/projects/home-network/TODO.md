@@ -5,6 +5,44 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Upgrade `fonts-noto-color-emoji` on Haven and Avalir, 2.038 →
+  **2.047** (already sitting in `jammy-updates`; plain `apt install
+  fonts-noto-color-emoji`). Both boxes run the 2022 build, which predates Emoji
+  16.0, so 74 of the 934 entries in the new `conf/splatmoji/extra.tsv` render as
+  boxes in the picker: 14 distinct new emoji (🫆 fingerprint, 🪾 leafless tree,
+  🫩 face with bags under eyes, 🪉 orchestra, 🫜 root vegetable, ...) plus the 60
+  skin-tone permutations of E17.0's "people wrestling". Purely a font gap, not a
+  data problem, and the entries were deliberately left in the TSV so the upgrade
+  fixes them with **no regeneration**: just upgrade, and they light up. Verify
+  after with `fc-list ':charset=1FAC6' family` (should name a font rather than
+  come back empty). Low risk, no reboot, and it is a plain jammy-updates package
+  rather than anything pinned. NOTE 2.047 is a 2024 build so it may still not
+  cover all of Emoji 17.0 (published 2025-08); if a couple stay boxed after the
+  upgrade, that is expected and needs no action. Unrelated but adjacent: the
+  Avalir security-patch backlog item below covers a much larger `apt` pass, so
+  this could just be folded into that if it happens first. _(added 2026-08-09
+  during the splatmoji emoji-database work)_
+
+- **anytime**: Avalir memory/swap exhaustion on 243-day uptime. Observed
+  2026-08-05 while diagnosing an unrelated Haven/Vivaldi problem: **25 of 30 GB
+  RAM used and 14 of 16 GB swap consumed**, leaving 4.8 GB available. Not
+  currently *stalling* (PSI memory avg10/60/300 all 0.00, so the swapped pages are
+  dormant, not thrashing), which is exactly why it has gone unnoticed, but there
+  is very little headroom left, and any large allocation will start faulting
+  swapped pages back in, which is felt as interactive lag. This is NOT a
+  recurrence of the 2026-06-23 marco-respawn/`xdg-desktop-portal` blowup: both
+  portal instances are small (15 MB / 5.9 MB), marco has a healthy 43-day
+  lifetime, and `~/.xsession-errors` is 55 K, not gigabytes. It is ordinary
+  long-uptime accumulation. Biggest holders by RSS+swap: **`glances` 4.00 GB**
+  (157-day process: a monitoring tool that has leaked to 12.3% of RAM, the most
+  clearly wrong item and the easiest win, just restart it), `vivaldi-bin` 7.21 GB
+  across 40 renderers, `thunderbird-bin` 4.62 GB, `clementine` 4.32 GB (82-day),
+  `VBoxHeadless` 4.08 GB (37-day), `alarm-clock-app` 3.64 GB (3.7 GB of it
+  swapped). Cheapest fix is restarting the leaked long-lived processes
+  (`glances` first) rather than a reboot: Avalir does not reboot, and the
+  LUKS-passphrase-at-console cost is why. Worth doing before it becomes a real
+  stall. _(added 2026-08-05 during the Haven Vivaldi-slowness investigation)_
+
 - **anytime**: Fix the unanchored prefix match in archer-boot's `contains`
   (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` means
   `contains ~/workproj/CE ~/workproj/CE-mounted` returns **true**, and
