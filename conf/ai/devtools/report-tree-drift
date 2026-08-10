@@ -1,0 +1,523 @@
+#! /usr/bin/env perl
+#
+# report-tree-drift: Claude Code UserPromptSubmit / SessionStart hook.
+#
+# Tells the agent what moved in the git working tree between one of its turns
+# and the next, so a shifted tree arrives as a briefing instead of a surprise.
+#
+# The problem this solves is not concurrency.  A session can sit idle for hours
+# or days while the tree changes underneath it: another agent commits, the user
+# stashes or switches branches, or Syncthing delivers another machine's commits
+# into this same shared tree.  Whatever the cause, the session's next turn sees
+# a world that changed radically "between one prompt and the next", and it
+# reasons from a snapshot that no longer exists.  Nothing here coordinates
+# anything; it just reads local git state and reports the delta.
+#
+# Because it only ever reads LOCAL git state, it works across machines for
+# free: a commit made on Haven shows up here as an ordinary HEAD move once
+# Syncthing delivers it.
+#
+# It also catches the repo's signature Syncthing hazard.  Syncthing can deliver
+# the tiny refs/heads/<branch> file before the loose objects that commit needs,
+# so HEAD names a commit whose object is not here yet and git reports "bad
+# object".  An agent reasoning about that on its own tends to conclude the repo
+# is corrupt and reach for `git gc`, which would delete the only copy of any
+# not-yet-synced object.  When this hook sees an unresolvable HEAD it says so,
+# and says what not to do.
+#
+# Hook protocol:
+#   stdin:  JSON { hook_event_name, session_id, cwd, source (SessionStart only) }
+#   stdout: JSON { hookSpecificOutput: { hookEventName, additionalContext } }
+#           printed only when something actually changed, so an unchanged tree
+#           costs no context.
+#   exit 0: always.  This hook is advisory; it must never be why a prompt fails.
+
+use 5.14.0;
+use warnings;
+
+use JSON::PP ();
+use File::Path qw< make_path >;
+
+# How many paths to name in any one list before summarizing the rest.
+my $MAX_PATHS = 8;
+
+# Session state older than this is pruned on the way past.
+my $PRUNE_DAYS = 30;
+
+# Advisory only: never let a failure here cost the user a prompt.  git chatter
+# on stderr ("bad object", "not a git repository") is expected in normal
+# operation, so it goes nowhere rather than leaking into the session.
+open STDERR, '>', '/dev/null' or exit 0;
+
+my $raw = do { local $/; <STDIN> };
+exit 0 unless defined $raw && length $raw;
+
+my $data = eval { JSON::PP->new->utf8->decode($raw) };
+exit 0 unless $data && ref $data eq 'HASH';
+
+my $event   = $data->{hook_event_name} // '';
+my $session = $data->{session_id}      // '';
+my $cwd     = $data->{cwd}             // '';
+exit 0 unless length $event && length $session && length $cwd;
+
+# On SessionStart only a resume is interesting.  A fresh startup has no prior
+# turn to diff against, and clear/compact/fork drop the agent's memory of the
+# tree without the tree itself having moved, so a "since your last turn" note
+# would be describing a turn the agent can no longer remember.
+exit 0 if $event eq 'SessionStart' and ( $data->{source} // '' ) ne 'resume';
+
+chdir $cwd or exit 0;
+
+my $repo = git_line(qw< rev-parse --show-toplevel >);
+exit 0 unless defined $repo && length $repo;          # not a git repo: nothing to say
+
+my $now  = read_state();
+my $then = load_snapshot($repo, $session);
+save_snapshot($repo, $session, $now);
+prune_old_state();
+
+exit 0 unless $then;                                  # first turn in this repo: nothing to diff
+
+my @notes = diff_state($then, $now);
+exit 0 unless @notes;
+
+emit($event, $repo, \@notes);
+exit 0;
+
+
+###########
+# GIT I/O #
+###########
+
+# Run git and return its stdout lines, or the empty list on any failure.  List
+# form, so no shell parses the arguments.
+sub git
+{
+    my (@args) = @_;
+
+    open my $fh, '-|', 'git', @args or return;
+    my @out = <$fh>;
+    close $fh;
+
+    chomp @out;
+    return @out;
+}
+
+sub git_line
+{
+    my (@args) = @_;
+
+    my ($first) = git(@args);
+    return $first;
+}
+
+
+##################
+# CURRENT STATE  #
+##################
+
+sub read_state
+{
+    my %state;
+
+    # An unborn branch, a detached HEAD, and a HEAD whose object has not synced
+    # yet all have to survive this, and the last of those is the subtle one.
+    # `rev-parse --verify HEAD` only proves the REF resolves to a sha; it
+    # happily echoes back a sha whose object is nowhere on disk, which is
+    # exactly the Syncthing ref-before-objects state.  Peeling to ^{commit} is
+    # what forces git to actually go looking for the object.
+    my $sha = git_line(qw< rev-parse --verify --quiet HEAD >);
+    $sha = unresolved_head() unless defined $sha && length $sha;
+
+    my $peeled = git_line(qw< rev-parse --verify --quiet HEAD^{commit} >);
+
+    $state{head}    = $sha // '';
+    $state{head_ok} = ( defined $peeled && length $peeled ) ? 1 : 0;
+
+    # Empty when detached; that is itself worth reporting.
+    $state{branch} = git_line(qw< symbolic-ref --short -q HEAD >) // '';
+
+    $state{stash} = scalar( () = git(qw< stash list >) );
+
+    $state{inprog} = join ',', sort in_progress_ops();
+
+    # -uno on purpose: untracked files churn constantly (editor droppings, log
+    # files a long-running job is appending to) and would bury the signal.
+    # Tracked-file movement is what indicates the tree shifted underneath us.
+    my %dirty;
+    for my $line ( git(qw< status --porcelain -uno >) )
+    {
+        next unless $line =~ /^(..) (.+)$/;
+        my ($code, $path) = ($1, $2);
+        $path =~ s/^.* -> //;                         # renames: record the destination
+        $dirty{$path} = $code;
+    }
+    $state{dirty} = \%dirty;
+
+    return \%state;
+}
+
+# The sha git refused to resolve, dug out of the ref file directly.  Returns
+# the empty string if even that cannot be worked out.
+sub unresolved_head
+{
+    my $git_dir = git_line(qw< rev-parse --git-dir >);
+    return '' unless defined $git_dir && length $git_dir;
+
+    my $head = slurp("$git_dir/HEAD");
+    return '' unless defined $head;
+
+    return $head if $head =~ /^[0-9a-f]{7,}$/;        # detached
+
+    my ($ref) = $head =~ /^ref:\s*(\S+)/ or return '';
+
+    # Loose ref first, then packed-refs.
+    my $loose = slurp("$git_dir/$ref");
+    return $loose if defined $loose && $loose =~ /^[0-9a-f]{7,}$/;
+
+    my $packed = slurp("$git_dir/packed-refs") // '';
+    for my $line ( split /\n/, $packed )
+    {
+        return $1 if $line =~ /^([0-9a-f]{40,})\s+\Q$ref\E$/;
+    }
+
+    return '';
+}
+
+sub in_progress_ops
+{
+    my $git_dir = git_line(qw< rev-parse --git-dir >);
+    return unless defined $git_dir && length $git_dir;
+
+    my %op_for = (
+        'rebase-merge'      => 'rebase',
+        'rebase-apply'      => 'rebase',
+        'MERGE_HEAD'        => 'merge',
+        'CHERRY_PICK_HEAD'  => 'cherry-pick',
+        'REVERT_HEAD'       => 'revert',
+        'BISECT_LOG'        => 'bisect',
+    );
+
+    my %seen;
+    for my $entry ( sort keys %op_for )
+    {
+        $seen{ $op_for{$entry} } = 1 if -e "$git_dir/$entry";
+    }
+    return keys %seen;
+}
+
+sub slurp
+{
+    my ($path) = @_;
+
+    open my $fh, '<', $path or return undef;
+    my $content = do { local $/; <$fh> };
+    close $fh;
+
+    return undef unless defined $content;
+    $content =~ s/\s+\z//;
+    return $content;
+}
+
+
+#############
+# THE DIFF  #
+#############
+
+sub diff_state
+{
+    my ($then, $now) = @_;
+
+    my @notes;
+
+    # Branch first: switching branches is the largest rug-pull of the lot, and
+    # it reframes every other line below it.
+    if ( ( $then->{branch} // '' ) ne ( $now->{branch} // '' ) )
+    {
+        push @notes, sprintf 'branch: %s -> %s',
+            describe_branch( $then->{branch} ), describe_branch( $now->{branch} );
+    }
+
+    if ( ( $then->{head} // '' ) ne ( $now->{head} // '' ) )
+    {
+        push @notes, describe_head_move($then, $now);
+    }
+    elsif ( $then->{head_ok} && !$now->{head_ok} )
+    {
+        # Same commit named, but its object has gone missing since last turn.
+        push @notes, 'HEAD still names ' . short( $now->{head} )
+                   . ', but that object is no longer present locally';
+    }
+
+    if ( ( $then->{stash} // 0 ) != ( $now->{stash} // 0 ) )
+    {
+        push @notes, sprintf 'stash: %d -> %d %s',
+            $then->{stash}, $now->{stash},
+            ( $now->{stash} == 1 ? 'entry' : 'entries' );
+    }
+
+    if ( ( $then->{inprog} // '' ) ne ( $now->{inprog} // '' ) )
+    {
+        push @notes, length $now->{inprog}
+            ? "in progress now: $now->{inprog}"
+            : "no longer in progress: $then->{inprog}";
+    }
+
+    push @notes, diff_dirty($then->{dirty} || {}, $now->{dirty} || {});
+
+    # The sync-lag warning goes last so it sits closest to the prompt, and only
+    # when HEAD names a commit that is genuinely absent.  An empty head is an
+    # unborn branch (a repo with no commits yet), which is not a missing object
+    # and must not be reported as one.
+    push @notes, sync_lag_warning( $now->{head} )
+        if !$now->{head_ok} && length( $now->{head} // '' );
+
+    return @notes;
+}
+
+sub describe_branch
+{
+    my ($branch) = @_;
+    return length($branch // '') ? $branch : '(detached)';
+}
+
+sub describe_head_move
+{
+    my ($then, $now) = @_;
+
+    my $from = short( $then->{head} );
+    my $to   = short( $now->{head}  );
+
+    my $note = "HEAD: $from -> $to";
+
+    # Both objects have to be present for any of the follow-up questions to be
+    # answerable, and after a rebase the old commit may be gone for good.
+    return $note unless $then->{head_ok} && $now->{head_ok};
+    return $note unless have_commit( $then->{head} ) && have_commit( $now->{head} );
+
+    my $ahead  = git_line( 'rev-list', '--count', "$then->{head}..$now->{head}" ) // '';
+    my $behind = git_line( 'rev-list', '--count', "$now->{head}..$then->{head}" ) // '';
+
+    if ( $ahead =~ /^\d+$/ && $behind =~ /^\d+$/ )
+    {
+        $note .= $behind
+            ? " ($ahead new, $behind dropped: history was rewritten or the branch moved sideways)"
+            : ( $ahead == 1 ? ' (1 new commit)' : " ($ahead new commits)" );
+    }
+
+    my @changed = git( 'diff', '--name-only', $then->{head}, $now->{head} );
+    $note .= "\n" . path_list('files changed by that move', \@changed) if @changed;
+
+    return $note;
+}
+
+sub have_commit
+{
+    my ($sha) = @_;
+
+    return 0 unless defined $sha && $sha =~ /^[0-9a-f]{7,}$/;
+
+    # `cat-file -e` signals via exit status and prints nothing, which git() has
+    # no way to report, so ask rev-parse instead: it echoes the sha back when
+    # the object is genuinely present and stays silent when it is not.
+    my $got = git_line( 'rev-parse', '--verify', '--quiet', "$sha^{commit}" );
+    return defined $got && length $got ? 1 : 0;
+}
+
+sub diff_dirty
+{
+    my ($then, $now) = @_;
+
+    my (@gone, @changed);
+    for my $path ( sort keys %$then )
+    {
+        if    ( !exists $now->{$path} )           { push @gone,    $path }
+        elsif ( $now->{$path} ne $then->{$path} ) { push @changed, $path }
+    }
+    my @fresh = sort grep { !exists $then->{$_} } keys %$now;
+
+    my @notes;
+    push @notes, path_list('newly modified since your last turn', \@fresh)   if @fresh;
+    push @notes, path_list('no longer modified (reverted, stashed, or committed)', \@gone) if @gone;
+    push @notes, path_list('modification changed kind', \@changed)           if @changed;
+
+    return @notes;
+}
+
+sub path_list
+{
+    my ($label, $paths) = @_;
+
+    my @shown = @$paths;
+    my $extra = 0;
+    if ( @shown > $MAX_PATHS )
+    {
+        $extra = @shown - $MAX_PATHS;
+        @shown = @shown[ 0 .. $MAX_PATHS - 1 ];
+    }
+
+    my $list = join ', ', @shown;
+    $list .= sprintf ' (+%d more)', $extra if $extra;
+
+    return "$label: $list";
+}
+
+sub sync_lag_warning
+{
+    my ($sha) = @_;
+
+    my $which = ( defined $sha && length $sha ) ? short($sha) : 'the commit HEAD names';
+
+    return <<"WARN";
+HEAD points at $which, but that object is NOT present in this repository.
+
+This is almost certainly Syncthing ref-before-objects lag, NOT corruption:
+another machine committed, its refs/heads file has arrived, and its loose
+objects have not yet.  The data is not lost.
+
+Do NOT run `git gc`, `git prune`, or `git repack` to "fix" it: not-yet-synced
+loose objects may be the only copy anywhere, and those commands would delete
+them.  Wait for the objects to arrive, or run
+`syncthing-rescan --path <repo>/.git` on the machine that MADE the commit so it
+announces them.
+WARN
+}
+
+sub short
+{
+    my ($sha) = @_;
+
+    return '(unknown)' unless defined $sha && length $sha;
+    return length($sha) > 8 ? substr($sha, 0, 8) : $sha;
+}
+
+
+##############
+# SNAPSHOTS  #
+##############
+
+# Keyed by (session, repo), not by session alone: a session that wanders from
+# CE: into archer-boot: and back later still has its CE: baseline waiting.
+sub state_dir
+{
+    my $base = $ENV{XDG_CACHE_HOME} // ( ( $ENV{HOME} // '/tmp' ) . '/.cache' );
+    return "$base/claude-tree-state";
+}
+
+sub snapshot_path
+{
+    my ($repo, $session) = @_;
+
+    ( my $flat = $repo )    =~ s{[^\w.-]+}{_}g;
+    ( my $safe = $session ) =~ s{[^\w.-]+}{_}g;
+
+    return state_dir() . "/$safe/$flat.json";
+}
+
+sub load_snapshot
+{
+    my ($repo, $session) = @_;
+
+    my $content = slurp( snapshot_path($repo, $session) );
+    return undef unless defined $content && length $content;
+
+    my $decoded = eval { JSON::PP->new->decode($content) };
+    return ( $decoded && ref $decoded eq 'HASH' ) ? $decoded : undef;
+}
+
+sub save_snapshot
+{
+    my ($repo, $session, $state) = @_;
+
+    my $path = snapshot_path($repo, $session);
+    ( my $dir = $path ) =~ s{/[^/]+$}{};
+
+    eval
+    {
+        make_path($dir) unless -d $dir;
+
+        # Write-then-rename, so a snapshot is never read half-written.
+        open my $fh, '>', "$path.tmp" or die;
+        print $fh JSON::PP->new->canonical->encode($state);
+        close $fh or die;
+        rename "$path.tmp", $path or die;
+        1;
+    };
+
+    return;
+}
+
+# Keep the cache from growing without bound as sessions come and go.  Cheap
+# enough to do inline: one readdir of a directory holding a handful of entries.
+sub prune_old_state
+{
+    my $dir = state_dir();
+    opendir my $dh, $dir or return;
+
+    my $cutoff = time - $PRUNE_DAYS * 86_400;
+    for my $entry ( readdir $dh )
+    {
+        next if $entry eq '.' || $entry eq '..';
+
+        my $path = "$dir/$entry";
+        next unless -d $path;
+
+        my $mtime = ( stat $path )[9] // next;
+        next if $mtime > $cutoff;
+
+        # Only ever removes files this hook wrote, one session directory deep.
+        unlink glob "$path/*.json $path/*.json.tmp";
+        rmdir $path;
+    }
+    closedir $dh;
+
+    return;
+}
+
+
+##########
+# OUTPUT #
+##########
+
+sub indent_note
+{
+    my ($note) = @_;
+
+    my @lines = split /\n/, $note, -1;
+    pop @lines while @lines && $lines[-1] !~ /\S/;      # drop a trailing blank
+
+    my $first = shift @lines;
+    return join "\n", "  - $first", map { length($_) ? "    $_" : '' } @lines;
+}
+
+sub emit
+{
+    my ($event, $repo, $notes) = @_;
+
+    # Each note becomes one bullet.  Notes can be multi-line (a HEAD move lists
+    # the files it touched, the sync-lag warning is a paragraph), so hang the
+    # continuation lines under the bullet rather than letting them fall out to
+    # the left margin where they read as separate items.
+    my $body = join "\n", map { indent_note($_) } @$notes;
+
+    my $context = <<"CONTEXT";
+The git working tree in $repo changed since your last turn in this session.
+You did not do this: another agent, the user, or Syncthing delivering another
+machine's commits did.  What changed:
+
+$body
+
+Anything you read earlier may now be stale.  Re-read a file before editing it
+rather than trusting a cached copy, and re-check any conclusion that depended
+on the previous state.
+CONTEXT
+
+    print JSON::PP->new->encode({
+        hookSpecificOutput => {
+            hookEventName    => $event,
+            additionalContext => $context,
+        },
+    });
+
+    return;
+}

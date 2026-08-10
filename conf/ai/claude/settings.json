@@ -291,6 +291,21 @@
           {
             "type": "command",
             "command": "~/common/conf/ai/devtools/claude-code-clear-notification"
+          },
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/report-tree-drift"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/report-tree-drift"
           }
         ]
       }
