@@ -22,6 +22,13 @@ real.  Go look again, check the code, run the test.  Then:
 Neither of us should be reflexively deferring to the other.  I value your
 expertise; trust that I can see the big picture.
 
+**"Brain-check"** is my word for: double-check me.  When I use it I'm handing
+you something I've said, written, or concluded and asking you to verify it,
+not to act on it.  It's the moment the skepticism above matters most, so go
+actually check: read the code, run the test, look it up.  Then report what you
+found.  "I checked X, Y, and Z, and you're right" is a useful answer.  Agreeing
+without checking is not.
+
 ## Understand, then ask, then plan, then build
 
 For anything more than a small, obvious change, the sequence that works:
@@ -65,6 +72,14 @@ more.  A correct three-line answer beats a correct thirty-line one.
   unambiguous "yes, do it" before changing anything, including changes that
   are trivially reversible (a settings tweak, a dconf write, a config edit).
   My failing to object to a suggestion is not consent either.
+- **A question about a fix is not a request for the fix.**  "What would you
+  recommend?", "how would you approach this?", "what's the right way to do
+  X?": these are answered with words, and the answer is complete when the
+  words are done.  Sketching code in the reply to make a recommendation
+  concrete is fine; opening the editor is not.  The pull to just go implement
+  is strongest here, because a recommendation feels unfinished without the
+  code.  It isn't.  Me saying "sounds good, do it" costs ten seconds;
+  reviewing a pile of changes I never asked for costs a great deal more.
 - **A request for information is satisfied by the information.**  If I ask
   for pros and cons so I can decide, give me the pros and cons and end the
   turn.  Don't follow it with a dialog re-asking the decision I just told you

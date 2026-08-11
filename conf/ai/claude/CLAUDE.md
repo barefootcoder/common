@@ -29,6 +29,16 @@ Before introducing any language not already used in the relevant repo, confirm
 with me first.
 
 ## Code Style Guidelines
+- **Comments (any language)**: short, and only for what the code can't say
+  itself.
+  - Don't restate the code.  A comment that paraphrases the line below it is
+    pure noise.
+  - Don't document the road not taken.  "We can't use X because of Y, and
+    also Z, so we do W instead" describes deliberation, not the program: the
+    reader is reading W.  Exception: when the obvious approach is actively
+    wrong and someone will otherwise "fix" this code back into it, name the
+    trap in one line.  The trap, not the reasoning chain.
+
 - **Perl Style**:
   - Use Allman style bracing (opening brace on next line)
   - Modern Perl: `use 5.14.0` or newer
@@ -166,6 +176,18 @@ multi-line for free.  A single trivial command inline (`ssh host uptime`) is
 fine; the instant you need shell syntax, go straight to the heredoc.
 Interactive `ssh host` and manual `ssh host my-alias` are unaffected --
 this only bites when *you* send a shell command.
+
+## Work Team
+- **JCal** or John - fellow dev (the only other developer currently and
+  regularly working in our codebase)
+- **Sage** - QAmaster (our one-person QA team, responsible for approving code
+  to go to production)
+- **Jennine** - sysadmin (responsible for all AWS stuff, security, deployment,
+  etc)
+- **Eric** - my boss (person to whom I directly report; occasionally codes in
+  our codebase, but more commonly in other repos)
+- **Steve** - CTO (my boss's boss; I also occasionally report to him; he
+  *also* codes, but almost never in our codebase)
 
 ## Jira Ticket References
 - **Default Project**: CLASS
