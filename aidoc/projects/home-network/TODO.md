@@ -5,6 +5,17 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime (SILENT BACKUP LOSS): MOVED to the nas-sync subproject.** Nakama's
+  `/share/incrementals` is a real directory on the 16 MB `/share` tmpfs, shadowing
+  the correct `/share/CACHEDEV1_DATA/incrementals`, so `purple-snapshot` has been
+  backing up into RAM since 2026-06-20 and now fails nightly on a full tmpfs.
+  Pointer kept here only because it was found from this side; **the item and the
+  full write-up live in the subproject**:
+  [nas-sync/handoff:nakama-tmpfs-shadowing.md](nas-sync/handoff:nakama-tmpfs-shadowing.md),
+  tracked in `nas-sync/TODO.md`. Do NOT duplicate work or notes back into this
+  file. Distinct from the "80% storage alert" item below: different filesystem.
+  _(added 2026-08-12 during the Pidgin notification-sound investigation)_
+
 - **anytime**: Upgrade `fonts-noto-color-emoji` on Haven and Avalir, 2.038 →
   **2.047** (already sitting in `jammy-updates`; plain `apt install
   fonts-noto-color-emoji`). Both boxes run the 2022 build, which predates Emoji

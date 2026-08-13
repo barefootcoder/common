@@ -1,4 +1,5 @@
-gtk-can-change-accels=1
+# 1 lets any stray keypress over a hovered menu item silently rebind it
+gtk-can-change-accels=0
 binding "pidgin-bindings"
 {
 	# enter inserts a newline
