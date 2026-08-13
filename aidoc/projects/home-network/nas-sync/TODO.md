@@ -11,6 +11,21 @@ here, not there.**
 
 ## Outstanding
 
+- **next Nakama reboot (CONFIRM ONLY, no action)**: The 2026-08-12 registration of
+  `incrementals` as a real QNAP share is expected to make QTS rebuild its
+  `/share/incrementals` symlink automatically at boot. That inference is strong
+  but was not directly observed, so the next reboot (the pending firmware update
+  is the likely occasion) is the real test. Nothing to do in advance:
+  `bin/nakama-share-check` reports within 4 hours either way. If it *does* fail,
+  the share is registered but QTS is rebuilding from some registry other than
+  `/etc/config/smb.conf`, and that is the thread to pull.
+  _(added 2026-08-12 after the registration)_
+
+- **anytime (trivial, self-resolving)**: The `nakama-share-check` cron line added
+  to `conf/crontab/avalir.cron` goes live the next time an interactive tcsh runs
+  `makeln` on Avalir. Nothing to do unless you want it active sooner, in which
+  case run `makeln` there. _(added 2026-08-12)_
+
 - **2026-08-26 (SOAK ENDS: Phase B purge for `zadash/` AND `avalir/`)** -- Phase A ran
   on **2026-07-27**, the first deletions under the invariant-#3 exception. Both sets are
   currently **hidden but retained**, so storage has NOT dropped and both are still
@@ -436,6 +451,21 @@ reference doc. The follow-ups it surfaced are the items below.
   cosmetic migration artifact, harmless). _(added 2026-06-20)_
 
 ## Done
+
+- ~~2026-08-12~~: Nakama `/share/incrementals` tmpfs shadowing, found and fixed
+  the same day. `purple-snapshot` had been backing up into a 16 MB RAM disk since
+  the failed 2026-06-20 firmware-update reboot, silently, for seven weeks. Actual
+  loss: one day's `accounts.xml`; the pre-2026-06-20 snapshots were never at risk
+  and the one salvageable file was preserved as `2026-06-20.PARTIAL/`. Sweep of
+  the other 12 shares came back clean, and `/share/external` turned out to be
+  QNAP's stock USB-mount tree rather than another casualty. Prevention added:
+  `purple-snapshot` now asserts its destination is on the data volume instead of
+  blindly `mkdir -p`-ing it, the new `bin/nakama-share-check` sweeps every share
+  from Avalir's crontab every 4 hours, and both raise the URGENT popup via a
+  generalized marker glob in `bin/monitor-notifications`. Root-cause fix (QNAP
+  share registration) is still open above. Full write-up:
+  [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md).
+  _(added 2026-08-12, completed 2026-08-12)_
 
 - ~~2026-06-20~~ -- Build + allowlist `bin/nas-reclaim`, the verified-deletion tool
   (roadmap P2-pre): allowlisted targets only, re-verifies at delete time,

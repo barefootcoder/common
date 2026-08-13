@@ -114,6 +114,10 @@ the sync-relevant facts:
   drive, ext4 thin volume, 2.8TB usable, ~740G free, 80% alert threshold, 20%
   snapshot reserve. SSH **port 2322, user `nami`**, bash. Base `/share/<name>`
   (symlinks; **use `/share/CACHEDEV1_DATA/<name>` for `du`** or it reports 0).
+  `/share` itself is a **16 MB tmpfs**, so never `mkdir` a share root there:
+  QTS rebuilds those symlinks at boot only for shares registered in
+  `/etc/config/smb.conf`, and a hand-made one silently becomes a RAM directory
+  ([summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md)).
   BusyBox coreutils (`sort -n`, not `sort -h`). **No Syncthing and no Container
   Station installed** (only QPKG is MalwareRemover). The consolidation hub and
   the staging point for B2.
@@ -237,6 +241,12 @@ A sync architecture you don't watch silently degrades. The end-state includes:
 - **B2 cron health:** alert on a failed or missed nightly run, not just success.
 - **Nakama disk threshold:** watch free space against the 80% line; the RAID-1
   second drive is the contingency if it tightens (not currently planned).
+- **Nakama share-symlink integrity** (done 2026-08-12): `bin/nakama-share-check`
+  verifies every `/share/<name>` is still a symlink onto the data volume rather
+  than a directory on the 16 MB `/share` tmpfs. Runs from Avalir's crontab every
+  4 hours, silent unless something is wrong. Added after exactly that failure
+  sent seven weeks of Pidgin snapshots into RAM:
+  [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md).
 - **QNAP alert-email triage:** Nakama emails constantly and it is currently all
   noise the user ignores. Now that email access is wired up, surface the
   *important* ones (IHM disk health, critical log alerts) out of the noise.

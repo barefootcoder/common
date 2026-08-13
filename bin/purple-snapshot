@@ -14,29 +14,48 @@ ME=${0##*/}
 purple=$HOME/.purple
 dest_host=nami@nakama
 dest_port=2322
-dest_base=/share/incrementals/avalir/purple
+dest_share=/share/incrementals
+dest_base=$dest_share/avalir/purple
 
 today=$(date +%F)
 yesterday=$(date -d yesterday +%F)
 log_dir=$HOME/.logs
 log_file=$log_dir/$ME-$(date +%Y-%m).log
+marker=/tmp/$ME-notification-$(hostname -s).json
 mkdir -p $log_dir
 
 exec >> $log_file 2>&1
+
+# Log, then raise the cross-host URGENT popup: a cron job whose only channel is
+# this logfile can fail nightly for weeks with nobody the wiser.
+function bail
+{
+    echo "[$(date '+%F %T')] $ME: ERROR - $1"
+    printf '{ "message": "%s: %s" }\n' "$ME" "$1" > $marker
+    exit ${2:-1}
+}
 
 echo
 echo "[$(date '+%F %T')] $ME: starting snapshot of $purple to $dest_host:$dest_base/$today"
 
 if [[ ! -d $purple ]]
 then
-    echo "[$(date '+%F %T')] $ME: ERROR — $purple does not exist"
-    exit 1
+    bail "$purple does not exist"
 fi
 
-ssh -p $dest_port $dest_host "mkdir -p $dest_base"
+# Nakama's /share is a 16 MB tmpfs whose symlinks into CACHEDEV1_DATA do not
+# survive a reboot; a plain `mkdir -p` here would silently recreate the share
+# root in RAM and back up into it.  Check every run, not just at setup.
+mount_point=$(ssh -n -p $dest_port $dest_host "df -P $dest_share 2>/dev/null | sed -n '2s/.* //p'")
+if [[ $mount_point != /share/CACHEDEV1_DATA ]]
+then
+    bail "dest not on data volume ('${mount_point:-nothing}')"
+fi
+
+ssh -n -p $dest_port $dest_host "mkdir -p $dest_base"
 
 link_dest=
-if ssh -p $dest_port $dest_host "test -d $dest_base/$yesterday"
+if ssh -n -p $dest_port $dest_host "test -d $dest_base/$yesterday"
 then
     link_dest="--link-dest=../$yesterday/"
     echo "[$(date '+%F %T')] $ME: hardlinking unchanged files against $yesterday/"
@@ -49,10 +68,11 @@ rsync -aH --delete $link_dest \
     "$purple/" "$dest_host:$dest_base/$today/"
 rc=$?
 
-if [[ $rc -eq 0 ]]
+if [[ $rc -ne 0 ]]
 then
-    echo "[$(date '+%F %T')] $ME: done"
-else
-    echo "[$(date '+%F %T')] $ME: FAILED rc=$rc"
+    bail "rsync failed rc=$rc" $rc
 fi
-exit $rc
+
+echo "[$(date '+%F %T')] $ME: done"
+rm -f $marker
+exit 0

@@ -126,24 +126,25 @@ else
 		}
 	}
 
-	# webcapture marker is still keyed by this box's raw short hostname
+	# Notification markers are keyed by this box's raw short hostname.  Any
+	# producer may drop a /tmp/<tag>-notification-<host>.json carrying a
+	# "message" field and it surfaces here; the producer clears its own marker
+	# when the condition goes away (webcapture, purple-snapshot,
+	# nakama-share-check).
 	my $hostname = sh(hostname => '-s');
 	chomp $hostname;
 
-	# Check for webcapture notification marker
-	my $webcapture_marker = "/tmp/webcapture-notification-${hostname}.json";
-	if ( -e $webcapture_marker )
+	foreach my $marker ( sort glob "/tmp/*-notification-${hostname}.json" )
 	{
-		# Read and parse JSON marker file
-		open my $fh, '<', $webcapture_marker;
+		no autodie;
+		open my $fh, '<', $marker or next;      # producer may have just cleared it
 		my $json = do { local $/; <$fh> };
 		close $fh;
 
-		# Extract message using basic regex (avoiding JSON module dependency)
+		# Basic regex, to avoid a JSON module dependency.
 		if ( $json =~ /"message":\s*"([^"]+)"/ )
 		{
-			my $message = $1;
-			say "${ON}$message$OFF";
+			say "${ON}$1$OFF";
 			$found = 1;
 		}
 	}

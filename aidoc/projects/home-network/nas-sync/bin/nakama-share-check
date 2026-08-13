@@ -1,0 +1,121 @@
+#!/bin/bash
+#
+# nakama-share-check: verify every Nakama share is a symlink onto the data
+# volume rather than a directory on the 16 MB /share tmpfs.
+#
+# /share on the QNAP is a RAM disk; real storage is /share/CACHEDEV1_DATA, and
+# each share is a relative symlink into it.  QTS only rebuilds those symlinks
+# at boot for shares it knows about, so a hand-made share root quietly becomes
+# a RAM directory that accepts writes, fills at 16 MB, and evaporates on the
+# next reboot.  That cost seven weeks of Pidgin backups in 2026; see
+# ../handoff:nakama-tmpfs-shadowing.md.
+#
+# Read-only.  Silent when everything is fine, so it suits a cron slot.  On a
+# problem it prints a report and drops the notification marker that
+# `monitor-notifications` turns into the URGENT popup; a clean run clears it.
+# An unreachable NAS is reported but does not raise the popup, since that is
+# usually transient and the backup jobs alert on it themselves.
+
+set -u
+ME=${0##*/}
+
+NAKAMA=nakama
+SSH_TIMEOUT=12
+MARKER=/tmp/$ME-notification-$(hostname -s).json
+VERBOSE=0
+
+usage()
+{
+    cat <<USAGE
+$ME: check Nakama's /share symlinks against the data volume
+
+usage: $ME [-v|--verbose] [-h|--help]
+
+  -v, --verbose   list every share checked, not just the broken ones
+  -h, --help      this help
+
+Exits 0 if every share on $NAKAMA is a symlink into /share/CACHEDEV1_DATA,
+1 if any is shadowed/missing/mistargeted, 2 if the NAS is unreachable.
+USAGE
+}
+
+while (( $# ))
+do
+    case $1 in
+        -v|--verbose) VERBOSE=1 ;;
+        -h|--help)    usage; exit 0 ;;
+        *)            echo "$ME: unknown arg '$1'" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+# The remote half is deliberately self-contained and quoted-heredoc'd: every
+# path in it is a Nakama constant, so nothing needs interpolating from here.
+report=$(ssh -o BatchMode=yes -o ConnectTimeout=$SSH_TIMEOUT "$NAKAMA" bash -s <<'REMOTE'
+cd /share/CACHEDEV1_DATA || exit 9
+
+for dir in */
+do
+    name=${dir%/}
+    [ "$name" = 'lost+found' ] && continue
+
+    entry=/share/$name
+    if [ ! -L "$entry" ] && [ ! -e "$entry" ]
+    then
+        echo "MISSING   $name"
+    elif [ ! -L "$entry" ]
+    then
+        echo "SHADOWED  $name"
+    elif [ "$(readlink -f "$entry")" != "/share/CACHEDEV1_DATA/$name" ]
+    then
+        echo "MISTARGET $name -> $(readlink "$entry")"
+    else
+        echo "ok        $name"
+    fi
+done
+
+# Real directories sitting directly on the tmpfs with nothing behind them on
+# the data volume: a destination that was mkdir'd before its share existed.
+for entry in /share/*
+do
+    [ -L "$entry" ] && continue
+    name=${entry##*/}
+    case $name in
+        CACHEDEV*_DATA|HD*_DATA|external) continue ;;
+    esac
+    [ -d "/share/CACHEDEV1_DATA/$name" ] && continue
+    echo "STRAY     $name"
+done
+REMOTE
+)
+rc=$?
+
+if (( rc != 0 )) || [[ -z $report ]]
+then
+    echo "$ME: cannot read share layout from $NAKAMA (ssh rc=$rc)" >&2
+    exit 2
+fi
+
+broken=$(grep -v '^ok ' <<<"$report")
+
+if [[ -z $broken ]]
+then
+    if (( VERBOSE ))
+    then
+        echo "$report"
+        echo "$ME: all shares OK"
+    fi
+    rm -f $MARKER
+    exit 0
+fi
+
+count=$(wc -l <<<"$broken")
+echo "$ME: $count share(s) not correctly linked on $NAKAMA:"
+(( VERBOSE )) && echo "$report" || echo "$broken"
+echo
+echo 'Fix: remove the tmpfs directory and restore the relative symlink, e.g.'
+echo '  ln -s CACHEDEV1_DATA/<name> /share/<name>'
+echo 'See aidoc/projects/home-network/nas-sync/handoff:nakama-tmpfs-shadowing.md'
+
+printf '{ "message": "%s: %s share(s) shadowed onto tmpfs" }\n' "$ME" "$count" > $MARKER
+exit 1
