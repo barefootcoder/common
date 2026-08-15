@@ -14,8 +14,10 @@ then
 	nohup ~/local/bin/keymap-mon >/dev/null 2>&1 &
 fi
 
-cd $CHEOPSROOT
-vagrant up
+# Vagrant sandbox is rarely used these days.  Let's not waste the memory on it
+# until (unless) we need it.
+# cd $CHEOPSROOT
+# vagrant up
 
 session=${1:-base}
 if ( screen -ls ||: ) | grep $session
