@@ -76,9 +76,15 @@ as lookup tables consumed by the Google Apps Script macros.
 
 ## Standard Values
 
-**Contexts**: Work, Errand, Household, Office, Laptop
+**Contexts** (RawData column D): the canonical set is the named range `Contexts`
+(`ControlData!J2:J51`), on the same footing as the list types below: it feeds
+the drop-downs, so read it there instead of copying the values out.
 
-**List types** (RawData column C): Task, Block, SomedayMaybe, WaitingFor
+**List types** (RawData column C): the canonical set is the named range `Lists`
+(`ControlData!D2:D25`).  That range is what feeds the new-item drop-downs, so it
+is necessarily up to date; columns E and F alongside it carry each list's sort
+order and archive-check setting.  Read it there rather than enumerating the
+values here, since the set grows.
 
 ## ID Management
 
