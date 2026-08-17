@@ -271,7 +271,6 @@
       "~/docs/ai/screenshots"
     ]
   },
-  "model": "opus[1m]",
   "hooks": {
     "Notification": [
       {

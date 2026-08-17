@@ -126,6 +126,13 @@ this session, by explicit path.**  Never `git add -A`, `git add .`, `git add
 another agent's in-flight work.  If `git status --porcelain` shows changes you
 do not recognize, leave them unstaged.
 
+**One standing exception:** the `model` key in `conf/ai/claude/settings.json` is
+written by Claude Code itself, both when someone picks a model via `/model` and
+automatically during upgrade migrations, so churn on that line is machine-written
+and never another agent's in-flight work.  When you are already committing that
+file, stage that line along with your own changes: nobody else will ever claim
+it, so leaving it unstaged only strands it dirty forever.
+
 And **do not pre-compute the commit before you are asked to make one.**  The
 user gates every commit precisely so they can coordinate the several agents
 working this tree at once -- which means other commits land *while* you would be
