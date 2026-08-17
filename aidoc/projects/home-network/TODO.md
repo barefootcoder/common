@@ -5,6 +5,33 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Decide whether Avalir's wired link should use **jumbo frames**, and
+  either make them work end to end or drop the intent. The old ifupdown stanza
+  (written **2025-03-15**, backup at `/var/tmp/eno1.ifupdown.bak-20260817`) asked
+  for `mtu 9000`, but **it never took effect: the live link has always been 1500**,
+  so whatever it was for has not been happening for ~17 months. **Why it was set
+  is recorded nowhere**: not in this repo, not in `git log`, not in any aidoc note,
+  and the user does not recall (asked 2026-08-17). The obvious motivation, bulk
+  traffic to Nakama, does not hold up either: **Nakama's `eth0` is itself at MTU
+  1500**, so jumbo frames could not have worked end to end regardless. Current
+  state is `802-3-ethernet.mtu auto` on the NM profile, deliberately preserving
+  the real 1500. **Recommendation: leave it off.** If jumbo frames are ever
+  actually wanted, it is a three-sided change (Avalir, the switch, and the NAS)
+  and needs verifying with a DF-bit ping, not a one-line MTU setting. _(added
+  2026-08-17 during the eno1 NM migration)_
+
+- **anytime**: Map and record the home network's **physical topology and which
+  hop is on which power source**. The 2026-08-16 outage killed Avalir's wired
+  segment while the Eero mesh stayed up (Haven, TV, kids' devices all fine, and
+  Avalir associated to an Eero over WiFi mid-outage), so something between
+  Avalir's NIC and the mesh lost power while keeping `eno1`'s carrier alive.
+  Which box that is could not be determined from Avalir's logs, and this project
+  records no topology to reason from. Worth an hour with a notepad: what Avalir
+  plugs into, what that uplinks to, and which of those sit on the UPS, on solar,
+  or on unprotected mains. Pays for itself the next time the power drops, and
+  feeds the "Power" section of the README. _(added 2026-08-17 after the
+  power-outage network post-mortem)_
+
 - **anytime**: Upgrade `fonts-noto-color-emoji` on Haven and Avalir, 2.038 →
   **2.047** (already sitting in `jammy-updates`; plain `apt install
   fonts-noto-color-emoji`). Both boxes run the 2022 build, which predates Emoji
@@ -23,25 +50,30 @@ skill scans this file on load and surfaces due/pending items.
   this could just be folded into that if it happens first. _(added 2026-08-09
   during the splatmoji emoji-database work)_
 
-- **anytime**: Avalir memory/swap exhaustion on 243-day uptime. Observed
-  2026-08-05 while diagnosing an unrelated Haven/Vivaldi problem: **25 of 30 GB
-  RAM used and 14 of 16 GB swap consumed**, leaving 4.8 GB available. Not
-  currently *stalling* (PSI memory avg10/60/300 all 0.00, so the swapped pages are
-  dormant, not thrashing), which is exactly why it has gone unnoticed, but there
-  is very little headroom left, and any large allocation will start faulting
-  swapped pages back in, which is felt as interactive lag. This is NOT a
-  recurrence of the 2026-06-23 marco-respawn/`xdg-desktop-portal` blowup: both
-  portal instances are small (15 MB / 5.9 MB), marco has a healthy 43-day
-  lifetime, and `~/.xsession-errors` is 55 K, not gigabytes. It is ordinary
-  long-uptime accumulation. Biggest holders by RSS+swap: **`glances` 4.00 GB**
-  (157-day process: a monitoring tool that has leaked to 12.3% of RAM, the most
-  clearly wrong item and the easiest win, just restart it), `vivaldi-bin` 7.21 GB
-  across 40 renderers, `thunderbird-bin` 4.62 GB, `clementine` 4.32 GB (82-day),
-  `VBoxHeadless` 4.08 GB (37-day), `alarm-clock-app` 3.64 GB (3.7 GB of it
-  swapped). Cheapest fix is restarting the leaked long-lived processes
-  (`glances` first) rather than a reboot: Avalir does not reboot, and the
-  LUKS-passphrase-at-console cost is why. Worth doing before it becomes a real
-  stall. _(added 2026-08-05 during the Haven Vivaldi-slowness investigation)_
+- **anytime**: Avalir memory/swap exhaustion on long uptime. **Counters were
+  reset, NOT fixed, by the 2026-08-16 power-outage reboot: treat this as a
+  recurring condition and re-measure, don't close it.** Original observation
+  2026-08-05 at 243 days up: **25 of 30 GB RAM and 14 of 16 GB swap consumed**,
+  4.8 GB available, not stalling (PSI memory avg10/60/300 all 0.00, so the swapped
+  pages were dormant), and ordinary long-uptime accumulation rather than a
+  recurrence of the 2026-06-23 marco/`xdg-desktop-portal` blowup. Biggest holders
+  then: `glances` 4.00 GB (157-day process, leaked to 12.3% of RAM),
+  `vivaldi-bin` 7.21 GB across 40 renderers, `thunderbird-bin` 4.62 GB,
+  `clementine` 4.32 GB, `VBoxHeadless` 4.08 GB, `alarm-clock-applet` 3.64 GB
+  (3.7 GB of it swapped).
+  **Post-reboot baseline for measuring the refill rate (2026-08-16 22:03 boot):**
+  3.8 of 30 GB RAM, **0 B swap**; `clementine` 0.27 GB (was 4.32),
+  `alarm-clock-applet` 0.05 GB (was 3.64), `glances` fresh from boot, and
+  `thunderbird` not running at all. **Do not read the empty swap as evidence of
+  anything** (user, 2026-08-16): emptying swap is a routine occurrence here and it
+  simply refills, the worst offenders had not been deliberately restarted, and
+  `alarm-clock-applet` in particular takes weeks before its leak is visible. What
+  the reboot bought is a clean zero point: the useful work now is to re-measure
+  against the numbers above after some weeks of uptime and find the actual
+  per-process growth rate, which is what would justify either a periodic restart
+  of the known leakers or chasing the leak upstream. _(added 2026-08-05 during the
+  Haven Vivaldi-slowness investigation; reset and reframed 2026-08-16 after the
+  power-outage reboot)_
 
 - **anytime**: Fix the unanchored prefix match in archer-boot's `contains`
   (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` means
@@ -329,6 +361,34 @@ skill scans this file on load and surfaces due/pending items.
   or MX Ergo on Bluetooth via Easy-Switch as an A/B. _(added 2026-06-11 during the
   trackball-lag investigation; updated 2026-06-17 after the first monitor capture)_
 
+- **anytime**: Promote `trackball-mon` out of `~/oneoff/` so an outage stops
+  killing it. The 2026-08-16 power-outage reboot killed it and **nothing brought
+  it back**: it lives in `~/oneoff/`, not `local/avalir/bin/`, and Avalir's
+  `termstart` only pidfile-restarts `keymap-mon`. **Restarted by hand 2026-08-17
+  00:01** (pid 103617, `START` + `DEV present` logged, blocked on a read FD on the
+  live MX Ergo node) so instrumentation is live again, but the same gap will bite
+  at the next outage. Fix is item (d) of the main trackball entry below: move it
+  to `local/avalir/bin/` and add a pidfile-gated `termstart` launch, viv-mon /
+  keymap-mon style.
+  **Doc-accuracy note while you are in there:** the evdev node is **not stable
+  across reboots**. It was `/dev/input/event6` throughout the June investigation
+  and is now **`/dev/input/event3`** (confirmed against `/proc/bus/input/devices`:
+  `N: Name="Logitech MX Ergo"`, `H: Handlers=... event3 ...`). The script finds it
+  by name so it does not care, but `summary:avalir-trackball-lag.md` cites the
+  event6 path as the liveness check, which will mislead. Check the FD against
+  whatever node the MX Ergo currently holds, not a hardcoded number.
+  **Status of the investigation itself (asked 2026-08-16, unresolved):** the user
+  thought a cause had been found and the monitoring was therefore pointless. Half
+  right, and worth stating plainly here so it is not re-litigated: the **mechanism**
+  is confirmed (2.4GHz Unifying link drops, firmware buffers the motion, receiver
+  flushes the accumulated delta as one oversized report, which is the jump), but
+  **which interferer** is not, and `summary:avalir-trackball-lag.md:3` still reads
+  "root cause (which interferer) not yet identified; no fix verified." The monitor's
+  only remaining job is the discriminator A/B below, which matters only if a *fix*
+  is wanted; if the occasional jump is acceptable, close both trackball items and
+  stop the monitor. That call has not been made. _(added 2026-08-16 after the
+  power-outage reboot; monitor restarted and item rescoped 2026-08-17)_
+
 - **anytime** — Run the next trackball discriminator A/B to split the two
   remaining hypotheses (external 2.4GHz RF emitter vs Avalir's own Unifying
   link-hardware degrading), now that Haven's M570 is exonerated (2026-07-07, see
@@ -564,9 +624,25 @@ skill scans this file on load and surfaces due/pending items.
   See `summary:vim-control-key-map-bug.md`: the 2026-07-19 section for the
   mechanism and the getchar()=20 correction, the 2026-07-31 sections for the
   workaround disproof, the costed routes, and what was deployed.
+  **Interim reading 2026-08-16 (partial, and the session clock just reset):** the
+  trial ran **16 days clean**, 2026-07-31 17:50 to 2026-08-16 21:44 (`VimLeave`,
+  as the box went down), with **zero recurrences**. All three `broken-*` captures
+  in `~/local/log/vimkeys/` predate the trial: 2026-05-29, 2026-07-19, and
+  2026-07-31 **16:03**, that last one ~1h47m *before* the 17:50 start. But the
+  power-outage shutdown ended that session, and the timer vim restarted at
+  22:24:11 (`VimEnter pid=21425`), still on the AppImage (the `.mount_vim*`
+  binary plus the `~/local/vim/vim` launcher, i.e. the expected two-process
+  signature). **Calibrate the verdict accordingly:** the bug needs a
+  *long-running* session to manifest, so on 2026-08-21 you will be reading a
+  5-day-old session, not a 21-day one, and the 16 clean days sit inside the
+  historical inter-capture gaps (May 29 to Jul 19 is 51 days; Jul 19 to Jul 31 is
+  12), so an unchanged setup could plausibly have produced the same quiet stretch.
+  Directional, not conclusive: consider extending the trial rather than declaring
+  a win on 2026-08-21.
   _(added 2026-05-27, cause identified + workaround applied 2026-07-19, workaround
   disproved / options re-scoped / vim 9.2 trial deployed 2026-07-31 during the
-  third live capture)_
+  third live capture; interim reading added 2026-08-16 after the power-outage
+  reboot)_
 
 - **anytime**: Reconcile the screen `rc` files with the repo. User flagged this as
   **"might be more complicated than you think"** and wants it done when there is
@@ -596,6 +672,30 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-08-17~~: Migrated Avalir's `eno1` from legacy ifupdown to NetworkManager,
+  so the wired link finally fails over on its own. Motivation was the 2026-08-16
+  outage, where WiFi could not take over because ifupdown's metric-0 default route
+  outranked NM's metric-600 WiFi route and NM had no authority over the wired side
+  (full reasoning in the README "Power" section). Now: profile `Wired connection 1`,
+  autoconnect, DHCP, metric 100 vs WiFi 600 so wired stays preferred; ifupdown
+  stanza removed with backups at `/var/tmp/eno1.ifupdown.{bak,removed}-20260817`.
+  **Confirmed the payoff live:** NM applies a **+20000 route-metric penalty** to a
+  device failing its connectivity check, observed as eno1 briefly at metric 20100
+  before settling back to 100. `nmcli device disconnect eno1` works now too.
+  **The trap, if this is ever redone: NM changes the DHCP client identity and
+  therefore the address.** The migration moved Avalir off its reserved
+  **<avalir-lan-ip>** (to .39, then .52 while chasing it), which broke name-based
+  access from Haven, whose `/etc/hosts` hardcodes .44, and would have hit Zadash
+  and the Eero reservation too. Neither `ipv4.dhcp-client-id mac` nor `none`
+  recovered it. The fix was reading the identifier dhclient had actually been
+  sending, out of `/var/lib/dhcp/dhclient.eno1.leases`: an **RFC 4361** client-id,
+  IAID + DUID-LLT, which the Eero reservation is keyed to. Setting it verbatim
+  restored .44 immediately:
+  `nmcli connection modify 'Wired connection 1' ipv4.dhcp-client-id 'ff:41:30:02:b7:00:01:00:01:2f:92:de:23:1c:83:41:30:02:b7'`
+  Verified end to end afterward: Avalir on .44, wired preferred, internet and DNS
+  up, and from Haven `getent hosts avalir`, `ping avalir`, and `ssh avalir
+  hostname` all correct. _(completed 2026-08-17)_
 
 - ~~2026-08-12~~: Nakama `/share/incrementals` was shadowed onto the 16 MB
   `/share` tmpfs, silently sending `purple-snapshot` into RAM for seven weeks

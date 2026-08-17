@@ -62,6 +62,90 @@ in *months* (165+ days is normal), and Haven only ever restarts when it *crashes
 a reboot will clear state, restart a detached process, or reload config — a process
 you start will keep running for months. If something must survive the *rare* crash,
 treat that as the exceptional case (wire it into `termstart`), not the norm.
+**The one recurring exception is a power outage long enough to flatten the UPS**,
+which forces a clean shutdown and takes every detached process with it: that is
+what ended Avalir's 254-day uptime on 2026-08-16 and silently killed the
+`~/oneoff/trackball-mon` watcher (see the power section below). So "wire it into
+`termstart`" applies to anything you want to survive an outage too, not just a
+Haven crash.
+
+### Power: solar batteries, the UPS, and the switchover blip
+The house runs behind **solar batteries**, and the grid-to-solar switchover
+takes a few seconds during which utility power is genuinely absent. In the NUT
+log that appears as a **short `on battery` / `on line power` pair about ten
+seconds apart**, e.g. `2026-08-16 19:01:28` then `19:01:38`. **That is expected
+and is not a fault: do not chase it.** A real outage looks different, staying on
+battery until the UPS gives out.
+
+Avalir sits behind an **APC Back-UPS ES 650G1** (manufactured 2024/08/20),
+monitored by **NUT** (`nut-server` + `nut-monitor`; `upsc apc` for live state).
+Measured 2026-08-16: from a full battery it carried the load **42 minutes**
+(`21:08:38` on battery, `21:50:58` "battery is low"), at which point `upsmon`
+ran its automatic power-fail shutdown and the box was down by 21:51. Note that
+42 minutes is to the *low-battery trigger*, which deliberately leaves a reserve
+(`battery.charge.low` 10%, `battery.runtime.low` 120s) so the shutdown can
+finish. Recharge from empty is slow: 5% to 8% over the first 47 minutes back.
+
+**`~/bin/ups-status` is a GUI script**: it pipes `upsc apc` into `zenity`, so it
+blocks forever when run headless and leaves a dialog on the user's desktop. From
+an agent shell read `upsc apc` directly.
+
+**Avalir's wired segment can die while the mesh stays up, and the failure is
+deceptive.** On 2026-08-16 the wired path went dead at ~21:08 while `eno1` held
+carrier the whole time (the only `r8169 eno1: Link is Down` in that boot is at
+21:51:07, during shutdown), so nothing tore the link down and everything looked
+healthy at L1. What the logs actually show: all traffic from other wired hosts
+stopped at 21:08:10, and `dhclient` then issued unanswered `DHCPREQUEST for
+<avalir-lan-ip> ... to 192.168.4.1` from 21:23 onward.
+**The Eero mesh itself was NOT down** (an early guess that the user correctly
+rejected: Haven, the TV streamers and the kids' devices all kept working, and at
+21:34 Avalir associated fine to Eero BSSID `d4:05:de:4e:b4:86`). So the dead
+element is somewhere in Avalir's *wired* path, between its NIC and the mesh, on
+a circuit that lost power while the AP serving WiFi did not. **Exactly which box
+that is has NOT been determined**: it needs the physical topology (what Avalir
+plugs into, and which power source each hop is on), which is not recorded
+anywhere in this project. **Worth mapping and writing down here**, since this
+will recur every long outage.
+
+**The old failover trap (fixed 2026-08-17, kept for the reasoning).** `eno1` used
+to be legacy ifupdown (`/etc/network/interfaces.d/eno1`), which NM marks
+`unmanaged` because `NetworkManager.conf` sets `[ifupdown] managed=false`. Its
+dhclient default route installed at **metric 0** against **600** for the
+NM-managed WiFi, and lower metric wins, so connecting WiFi did **not** move
+traffic: packets kept leaving via `eno1` toward a gateway that could not be
+ARPed, and `ping` reported `From avalir (<avalir-lan-ip>) Destination Host
+Unreachable`, which is eno1's own address and a locally generated error. DNS
+still resolved throughout (resolved queries went out the WiFi side), so
+**"DNS resolves but nothing connects" is the signature** of this failure.
+NM could not fail it over, because it managed only the WiFi side.
+
+**Now `eno1` is NM-managed** (profile `Wired connection 1`, autoconnect, DHCP,
+route metric 100 vs WiFi's 600, so wired is still preferred). The ifupdown stanza
+was removed, with backups at `/var/tmp/eno1.ifupdown.bak-20260817` and
+`.removed-20260817`. Three consequences worth knowing:
+- **Failover is now automatic.** NM applies a **+20000 route-metric penalty** to a
+  device that fails its connectivity check, so a wired link that keeps carrier but
+  loses its gateway gets demoted below WiFi on its own. This was observed live
+  during the migration (eno1 briefly at metric 20100, then back to 100 once the
+  check passed). `sudo nmcli device disconnect eno1` also works now, where it
+  previously failed on an unmanaged device.
+- **`ipv4.dhcp-client-id` is load-bearing: do NOT change or clear it.** Avalir's
+  **<avalir-lan-ip>** comes from an **Eero DHCP reservation**, and that reservation is
+  keyed to the **RFC 4361** client identifier dhclient had always been sending, not
+  to the MAC. NM defaults to its own machine-id-based identifier, so the migration
+  silently moved Avalir off .44 until the original was set verbatim:
+  `ff:41:30:02:b7:00:01:00:01:2f:92:de:23:1c:83:41:30:02:b7` (IAID `41:30:02:b7`
+  plus a DUID-LLT). Neither `mac` nor `none` matches the reservation. If the
+  address ever wanders again, that property is the first thing to check, and the
+  authoritative copy of what the old client sent is in
+  `/var/lib/dhcp/dhclient.eno1.leases` (`option dhcp-client-identifier`). Losing
+  .44 is not cosmetic: **Haven and Zadash hardcode it in `/etc/hosts`**, and
+  `private/network-details.md` records it.
+- **The ifupdown stanza asked for `mtu 9000` but it never took effect**: the live
+  link has always been 1500, and **Nakama's `eth0` is 1500 too**, so jumbo frames
+  could not have worked end to end anyway. The NM profile is set to `mtu auto` to
+  preserve reality. Do not "restore" 9000 without changing all three sides (Avalir,
+  switch, NAS) and verifying with a DF-bit ping.
 
 ### Password-less sudo on Avalir and Haven
 Both Avalir and Haven are set up for **password-less `sudo`** for the primary
