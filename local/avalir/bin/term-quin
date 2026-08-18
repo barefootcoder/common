@@ -1,12 +1,13 @@
 #!/bin/bash
 source bash_funcs
 
-if [[ ! $SANDBOX ]]
+if [[ ! $(sandbox-ssh-target) ]]
 then
-	die '$SANDBOX not set; try `resrc`'
-elif [[ $SANDBOX == *" "* ]]
-then
-	die '$SANDBOX set to error string (check AWS creds)'
+	# Without Tailscale we're down to the SSM fallback, which needs the instance
+	# id--and locating that without Tailscale means the slow way, via Vagrant.
+	set_sandbox
+	[[ $SANDBOX ]] || die 'cannot locate the sandbox via Tailscale or AWS'
+	export SANDBOX
 fi
 
 wrapper=$(mktemp -t ssh-quin-XXXXXX)

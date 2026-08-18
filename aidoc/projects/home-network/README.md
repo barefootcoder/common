@@ -478,6 +478,7 @@ The quin is an **EC2 instance** (not a local Vagrant VM — do not confuse with 
   binaries / release assets. Provisioning lives in
   `$CHEOPSROOT/launch-ec2/control-instance/build` (work repo).
 - **Script**: `local/avalir/bin/term-quin` launches the terminal window
+- **The local Vagrant dev sandbox is NOT required** (since 2026-08-17). `term-quin` locates the quin from `tailscale status` via `bin/sandbox-ssh-target`, and only needs `$SANDBOX` if Tailscale is unreachable and it has to fall back to SSM; `bin/sandbox-id` resolves that (`quin-i-<instance-id>`) over Tailscale too. The old guard died up front on a missing or malformed `$SANDBOX`, complaining about AWS creds that were in fact fine. If you see that, you are on a pre-fix copy: see the "Vagrant Decoupling" section of `term-quin-logging.md`.
 - **Method**: SSH over **Tailscale VPN on port 8822** (not port 22)
 - **Username**: `$CE_REMOTE_USERNAME` (currently `bburden`) — NOT `vagrant`, NOT `buddy`
 - **Tailscale hostname**: Check `tailscale status` output for `quin-*` entry

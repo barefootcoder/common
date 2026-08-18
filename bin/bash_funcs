@@ -121,7 +121,9 @@ function get_location
 
 function set_sandbox
 {
-	SANDBOX=${SANDBOX:-$($MYDIR/local/vagrant-sandbox/bin/push-machine)}
+	# Shape check, not just a set check: a shell that predates a sandbox change
+	# (or a botched lookup) can be carrying a stale or garbage value.
+	[[ $SANDBOX == quin-i-* ]] || SANDBOX=$($MYDIR/bin/sandbox-id)
 }
 
 

@@ -190,9 +190,61 @@ These make drops less likely in the first place, complementing Priority 1:
 
 A reconnect loop in the `term-quin` wrapper script so the terminal doesn't vanish on disconnect. This is helpful but lower priority — without the agent socket symlink (Priority 1), reconnecting still leaves 20+ screen windows broken. Most useful *after* Priority 1 is in place, making the full recovery automatic: reconnect SSH → symlink updates → all screen windows work.
 
+## Vagrant Decoupling (2026-08-17)
+
+`term-quin` used to `die` before doing anything unless `$SANDBOX` held a valid
+sandbox id, even though the Tailscale path never needs it: `$SANDBOX` is only
+the SSM fallback's `cessh` target. That guard made a terminal launch depend on
+the local Vagrant dev sandbox being up, which it deliberately no longer is (see
+commit 9c683b2, "stop turning on Vagrant sandbox by default").
+
+The failure chain, for anyone who sees it again:
+
+1. `local/avalir/rc/tcshrc.local` computed `$SANDBOX` at every shell start, via
+   `set_sandbox` -> `local/vagrant-sandbox/bin/push-machine` -> `vagrant ssh -c
+   "push-quin -q" | tail -n+4`.
+2. `vagrant ssh` prints a four-line banner on stdout *before* it reaches the VM,
+   so against a stopped VM the `tail -n+4` handed back the banner's last line,
+   `Using avalir (beefy) config`, as if it were a sandbox id.
+3. `term-quin` saw a space in it and died with `$SANDBOX set to error string
+   (check AWS creds)`: misleading, since the AWS credentials were fine and
+   Tailscale could reach the quin the whole time.
+
+What changed:
+
+- **`local/avalir/bin/term-quin`** resolves the Tailscale target first and only
+  demands `$SANDBOX` when that comes up empty (i.e. when it is actually about to
+  use SSM), resolving it itself at that point rather than requiring a `resrc`.
+- **`bin/sandbox-id`** (new) is the Vagrant-free way to get the id, and the
+  companion to `bin/sandbox-ssh-target`: `sandbox-ssh-target` answers "how do I
+  reach the sandbox", `sandbox-id` answers "which instance is it". It SSHes over
+  Tailscale and asks IMDS
+  (`curl -s http://169.254.169.254/latest/meta-data/instance-id`), prefixes
+  `quin-`, and produces a value byte-identical to `push-quin`'s. Measured at
+  ~1.5s against tens of seconds for the Vagrant route, which it still falls back
+  to when the sandbox is not on Tailscale. **IMDSv1 is what makes this work**; if
+  a future host class disables it, this needs an IMDSv2 token dance.
+- **`bin/bash_funcs`**'s `set_sandbox` delegates to `sandbox-id` and validates the
+  shape (`quin-i-*`) instead of merely checking that `$SANDBOX` is non-empty.
+  The old `${SANDBOX:-...}` memoized a *poisoned* inherited value, which matters
+  because shells here live for months inside the quin's screen session.
+- **`local/vagrant-sandbox/bin/push-machine`** now insists on the `quin-i-*`
+  shape and exits non-zero rather than emitting banner text. The `tail -n+4` was
+  the real booby trap: it converted "the VM is down" into a plausible-looking
+  value instead of a failure.
+- **`local/avalir/rc/tcshrc.local`** no longer sets `$SANDBOX` at shell start.
+  It exists unset now and is resolved on demand; unset is strictly better than
+  garbage, and it saves a `vagrant ssh` per shell.
+
+Note that shells started before this change still carry the poisoned value in
+their environment. That is harmless (nothing on the Tailscale path reads it, and
+`set_sandbox` now rejects it), but `unsetenv SANDBOX` clears it if you want to.
+
 ## Files Involved
 
 - `/export/proj/common/local/avalir/bin/term-quin` - Launch script with Tailscale auto-detect
+- `/export/proj/common/bin/sandbox-ssh-target` - Shared "how do I reach the sandbox" helper
+- `/export/proj/common/bin/sandbox-id` - Shared "which instance is it" helper (Tailscale/IMDS, Vagrant fallback)
 - `/tmp/term-quin.log` - Connection lifecycle and SSH debug log
 - Temporary wrapper script (auto-created/cleaned up)
 
@@ -208,4 +260,5 @@ See also:
 *Documented: 2026-01-13*
 *Updated: 2026-02-09 — Root cause diagnosis (SSM corruption), Tailscale direct SSH solution, agent socket symlink notes*
 *Updated: 2026-02-16 — Tailscale drop analysis (Feb 14-15 logs), prioritized solutions around agent socket problem*
+*Updated: 2026-08-17—decoupled from Vagrant/`$SANDBOX`; added `sandbox-id`*
 *Contributors: buddy, Claude Code (Sonnet 4.5)*

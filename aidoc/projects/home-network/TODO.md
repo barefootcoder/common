@@ -5,6 +5,18 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Point the remaining `$SANDBOX` consumers at `bin/sandbox-id` instead
+  of `local/vagrant-sandbox/bin/push-machine`, so they too stop needing the Vagrant
+  dev sandbox booted. `bin/webcapture-sync` (`get_sandbox`, ~line 95) shells out to
+  `push-machine` directly when its own `~/.cache/ec2-sandbox` entry has expired, and
+  `bin/sandbox-setup` just takes whatever `$SANDBOX` holds. Neither is broken as of
+  2026-08-17: `push-machine` now fails cleanly rather than returning banner text, so
+  the worst case is an honest error instead of a garbage id. But both would be a
+  ~1.5s Tailscale lookup instead of a Vagrant boot. Offered to the user during the
+  `term-quin` work and not taken up then, purely to keep that change scoped.
+  Background: the "Vagrant Decoupling" section of `term-quin-logging.md`. _(added
+  2026-08-17 during the term-quin/Vagrant decoupling)_
+
 - **anytime**: Decide whether Avalir's wired link should use **jumbo frames**, and
   either make them work end to end or drop the intent. The old ifupdown stanza
   (written **2025-03-15**, backup at `/var/tmp/eno1.ifupdown.bak-20260817`) asked
