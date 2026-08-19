@@ -20,6 +20,10 @@ DefaultSourcePath=git@github.com:%user/%project.git
 	ProjectDir = ~/common
 </Project>
 
+<Project archer-ts-applications>
+    Mainline = main
+</Project>
+
 
 
 #<<include $CEROOT/etc/ceflow/CE.conf>>

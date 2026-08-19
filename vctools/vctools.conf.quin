@@ -12,6 +12,10 @@ VCtoolsDir=/var/local/VCtools
 <Project cheops>
     ProjectDir=/var/local/cheops
 </Project>
+<Project VCtools>
+    ProjectDir=/var/local/VCtools
+	ProjectPolicy = CE
+</Project>
 
 <Project common>
     ProjectDir=$HOME/common
