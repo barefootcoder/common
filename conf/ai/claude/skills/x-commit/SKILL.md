@@ -46,6 +46,31 @@ then wait for this machine to pull them.  Never `git gc` / `prune` / `repack` to
 "fix" it--that destroys the only local copy of not-yet-synced objects.  The
 full runbook is in the `/x-claude-setup` reference under "Syncthing".
 
+## Trim the Prose Before Staging
+
+Run this before staging anything.  A coding session of any size produces comments and POD
+in the same over-verbose register as a first-draft commit message, and it needs the same
+correction.  This is not conditional and the user is not asked: it runs.
+
+First a volume check, so a pure-code commit does not pay for a fork that finds nothing:
+
+```bash
+~/.claude/skills/x-audience/scripts/diff-prose-census --untracked HEAD -- <your paths>
+```
+
+No output means no meaningful new prose: go straight to staging.  Otherwise invoke the
+`x-audience` skill on the prose in the working diff, then stage.
+
+**Order matters: the pass edits files, so it must finish before `git add`.**  Trim after
+staging and the trimmed text sits unstaged while the untrimmed text gets committed.
+
+Four constraints on how the census is used:
+
+- **It measures how much new prose exists, not whether any of it has been trimmed.**  Trimming lowers the count but never to zero, so a census after a pass looks exactly like a census before one.  Never report it to the user as evidence that anything is or is not trimmed; it is a gate on spawning the fork and nothing else.
+- **Skip the pass if it already ran against this working tree earlier in the session.**  You know whether it ran; the census does not.
+- **Scope it to your own paths, the same ones you are about to stage.**  Unscoped, it reports every dirty and untracked file in the tree, including other agents' in-flight work, and the pass would then go rewrite it.
+- **Skip prose the user already reviewed with you this session.**  A draft the human has read and approved is not a first draft, and silently recompressing agreed wording as a side effect of committing is not this pass's job.  This exempts reviewed text only, never prose you wrote unattended.
+
 ## Commit Message Format
 
 Default form—most commits need nothing more than this:
@@ -104,9 +129,10 @@ A body goes between the subject and the attribution block, but only when warrant
 
 The body is written unwrapped (one line per paragraph/bullet—see "Body"), so the message
 must be reflowed to 95 columns before it is committed.  Write the full drafted message
-(subject, body, attribution block) to a file, reflow it, then commit with `-F`:
+(subject, body, attribution block) to a file, run the audience pass over it, reflow it, then commit with `-F`:
 
 ```bash
+# the audience pass has already rewritten the draft in place by this point
 ~/.claude/skills/x-commit/scripts/reflow-commit-msg < /tmp/commit-msg.draft > /tmp/commit-msg.txt
 git commit -F /tmp/commit-msg.txt
 ```
@@ -116,6 +142,22 @@ subject line and the attribution block pass through untouched, fenced ``` ``` ``
 are preserved verbatim, bullets wrap with a hanging indent, and interior whitespace—including
 two-spaces-between-sentences—is preserved wherever a wrap doesn't fall there.  It
 is idempotent, so re-running it (e.g. on an already-reflowed message during an amend) is safe.
+
+### The Audience Pass on the Message (not optional)
+
+After writing the draft and before reflowing, invoke the `x-audience` skill with
+`/tmp/commit-msg.draft` as its target.  It forks, trims the message down to what a
+commit-message reader actually needs, and rewrites the file in place.
+
+**This is where brevity actually gets enforced.**  The guidance under "Body" above sets
+the target; this pass is what hits it, because judging finished text works where trying
+to be terse while composing does not.  Do not skip it because the draft already looks
+short.
+
+`x-audience` is required to carry the attribution block through verbatim and to leave the
+body's physical lines unwrapped, so the reflow below still works on its output.  If the
+rewritten draft comes back missing the attribution block or hand-wrapped, that is a bug
+in the pass: restore the draft, commit without it, and say so.
 
 ## After Committing: Announce Objects (Syncthing repos)
 

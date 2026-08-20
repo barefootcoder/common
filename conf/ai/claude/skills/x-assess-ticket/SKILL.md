@@ -157,6 +157,17 @@ Use this template:
 [Created and submitted by AI: Claude]
 ```
 
+### 8b. Audience Pass
+
+Once the summary file is written, invoke the `x-audience` skill on it.  The audience is the
+one in that skill's list for `aidoc/`: agents that will read this file under context
+pressure in some future session, which makes its length a recurring cost rather than a
+one-time annoyance.
+
+Tell the pass it may **drop template sections entirely** when they have nothing to say.  A
+heading over "N/A", or one that restates the ticket title, costs context every time the
+file is read and returns none.
+
 ## 9. Update Todo Sheet (Split Open Item)
 
 After writing the summary file, update the Google Sheets todo list to close the assessment task and create the next task.

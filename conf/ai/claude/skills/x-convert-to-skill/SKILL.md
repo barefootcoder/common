@@ -144,6 +144,18 @@ For each identified script:
 4. **Move/copy supporting files** if needed
 5. **Remove or archive** the original instruction file (ask user preference)
 
+## Phase 6b: Audience Pass
+
+Once `SKILL.md` is written, invoke the `x-audience` skill on it.  The audience is the one
+in that skill's list for instruction files: an agent that needs concise imperative
+directives and has context pressure to worry about.
+
+This matters more here than for most artifacts.  A converted skill inherits the register
+of whatever it was converted from, and scenario and command files tend to explain
+themselves at length; that prose then gets re-read on every single invocation.
+
+The YAML frontmatter is required boilerplate and must come through verbatim.
+
 ## Phase 7: Validation
 
 1. **Security review**: Grep all created files for potential PII patterns:

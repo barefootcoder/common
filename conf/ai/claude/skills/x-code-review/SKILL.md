@@ -80,37 +80,37 @@ explicitly requests it.
 
 **Commit**: `<short SHA>` by `<author>` on `<date>`
 **Files changed**: <count> (<insertions>+, <deletions>-)
+**Verdict**: <Ship it | Nitpicks only | Needs changes | Rethink approach>
 
-### Findings
+<One or two sentences justifying the verdict.>
 
-#### Problem-Solution Fit
-<findings or "No issues.">
+### Blocking
 
-#### Correctness
-<findings or "No issues.">
+<Findings that must be addressed before merging, worst first.  Each finding: one line naming the problem with `file:line`, then at most two lines on what breaks and what to do instead.>
 
-#### Documentation
-<findings or "No issues.">
+### Worth Fixing
 
-#### Test Coverage
-<findings or "No issues.">
+<Real problems that are not blockers, worst first.  Same shape.>
 
-#### Unintended Consequences
-<findings or "No issues.">
+### Nitpicks
 
-#### Security
-<findings or "No issues.">
-
-### Verdict
-
-<One of:>
-- **Ship it**: No significant issues found.
-- **Nitpicks only**: Minor suggestions, nothing blocking.
-- **Needs changes**: Issues that should be addressed before merging.
-- **Rethink approach**: Fundamental concerns with the approach taken.
-
-<Brief justification: 1-3 sentences.>
+<One line each.  No elaboration.>
 ```
+
+Three rules about that shape:
+
+- **The verdict goes first.**  It is the only part the reader needs in order to know what to do next; making them scroll past six categories to find it inverts the priority.
+- **Order by severity, never by category.**  The six criteria under "Review Criteria" above are a checklist for *you*, not an output structure.  Where a finding's category is not obvious from the finding itself, name it inline in a few words.  Never emit one heading per category.
+- **Omit any heading with nothing under it.**  Never write "No issues." or "N/A".  The length of the review should tell the reader how much is wrong before they read a word of it, and a fixed-length template destroys exactly that signal.
+
+### The Audience Pass
+
+Before printing, invoke the `x-audience` skill on the drafted review.  The audience is the
+one in that skill's list for code review feedback: someone who needs to address serious
+issues first and does not want to read a lot.
+
+The review is an artifact that happens to be printed to the conversation.  It is **not** a
+chat reply, so the pass does apply to it.
 
 ## Constraints
 

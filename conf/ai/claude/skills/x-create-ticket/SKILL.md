@@ -64,6 +64,20 @@ Based on the gathered context, draft:
 
 ---
 
+## Step 2b: Audience Pass
+
+Before showing the draft to the user, invoke the `x-audience` skill on the drafted
+description.  It forks, trims to what a ticket reader actually needs (the business case,
+not the implementation), and returns the trimmed text.
+
+Run it before Step 3, not after: the user should be approving the version that would
+actually get filed, not a draft they then have to ask you to cut down.
+
+The summary is out of scope. It is one line under 100 characters and already constrained;
+pass the description only.
+
+---
+
 ## Step 3: Get User Approval
 
 Present the drafted summary and description to the user clearly, formatted so they can review it. For example:
