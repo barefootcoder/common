@@ -180,7 +180,7 @@ dconf load /org/mate/desktop/peripherals/		<<'.'
 numlock-state='on'
 
 [keyboard/kbd]
-options=['altwin\taltwin:left_meta_win', 'Compose key\tcompose:caps']
+options=['Compose key\tcompose:caps']
 
 [mouse]
 accel-profile='default'
@@ -245,6 +245,17 @@ name-3='Music'
 name-4='Gaming'
 .
 fi
+
+
+###########################################################################
+# Settings-daemon media keys.  Only the calculator binding is ours; every
+# other key in this plugin is at distro default.
+###########################################################################
+
+dconf load /org/mate/settings-daemon/plugins/media-keys/	<<'.'
+[/]
+calculator='<Mod4>c'
+.
 
 
 ###########################################################################
