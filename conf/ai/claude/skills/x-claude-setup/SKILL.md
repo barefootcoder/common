@@ -99,7 +99,10 @@ The `allow` list is extensive—read-only commands, git read operations, skill s
 
 Key patterns:
 - Skill scripts are allowed for both `/home/buddy/` and `/home/bburden/` paths (home vs. work machine)
-- `git -C` operations are allowed in settings but **discouraged in CLAUDE.md** when targeting cwd
+- `git -C` operations are NOT allowed: the `Bash(git -C * ...)` rules were removed because a wildcard
+  before the subcommand also matches `-c`/`--exec-path`, which run arbitrary commands (Claude Code
+  warns about this shape at startup).  `git -C` is separately discouraged in `CLAUDE.md` when
+  targeting cwd, and now genuinely does cost a prompt.
 - `additionalDirectories` grants access to `~/common/aidoc`, `~/common`, and `~/docs/ai/screenshots`
 
 ### Status Line
