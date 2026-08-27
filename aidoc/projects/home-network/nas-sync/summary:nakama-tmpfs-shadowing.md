@@ -240,6 +240,13 @@ have not yet watched QTS create this particular symlink. The next reboot is the
 real test, and `nakama-share-check` reports the answer within 4 hours either
 way. Tracked in `TODO.md`.
 
+**CONFIRMED by direct observation, 2026-08-27.** The 2026-08-26 20:31:46 power
+loss rebooted Nakama, and `ls -l --time-style=+%F_%T /share` afterward shows
+**twelve** share symlinks created in one batch at **2026-08-26 20:33:31**,
+`incrementals` among them. So registration is indeed what matters, QTS rebuilds
+from the registry `incrementals` was added to, and the "some other registry"
+thread does not need pulling.
+
 ### Loose end noticed while verifying
 
 `homes` has a `/share/homes` symlink but **no** `smb.conf` stanza: it is the
@@ -250,6 +257,22 @@ currently correct and nothing needs doing, but it is a share whose survival
 across reboots rests on a mechanism we have not identified. This is precisely
 why the sweep checks *every* share rather than only the ones with a known
 guardian.
+
+**RESOLVED 2026-08-27: there is no such mechanism.** In the boot batch above,
+`homes` is the *only* share missing: every other one carries the 20:33:31 boot
+timestamp, while `homes` had to be recreated by hand at 2026-08-27 04:24:32 via
+`../nakama-firmware-fix`. So `homes` is the one share QTS does **not** rebuild,
+and because `~/.ssh/authorized_keys` lives under it, **every Nakama reboot
+locks out SSH key auth** until someone restores the symlink interactively with a
+password. That is the same failure previously filed under
+`nakama-firmware-update-fixes.md` Issue 1 and blamed on firmware updates: the
+firmware update was never the cause, the *reboot* was.
+
+The lockout is self-masking, too: it takes out `nakama-share-check` (which treats
+an unreachable NAS as non-alerting) and makes `purple-snapshot` mis-report the
+cause, so the sweep cannot tell you what happened. Making `homes` survive a
+reboot -- or moving `authorized_keys` somewhere QTS does not wipe -- is the real
+fix, and is not yet done.
 
 ---
 

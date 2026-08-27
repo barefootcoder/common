@@ -14,7 +14,9 @@
 # problem it prints a report and drops the notification marker that
 # `monitor-notifications` turns into the URGENT popup; a clean run clears it.
 # An unreachable NAS is reported but does not raise the popup, since that is
-# usually transient and the backup jobs alert on it themselves.
+# usually transient and the backup jobs alert on it themselves.  A REFUSED KEY
+# is different and does raise it: it persists until someone logs in with a
+# password, and it blinds this check for as long as it lasts.
 
 set -u
 ME=${0##*/}
@@ -35,7 +37,13 @@ usage: $ME [-v|--verbose] [-h|--help]
   -h, --help      this help
 
 Exits 0 if every share on $NAKAMA is a symlink into /share/CACHEDEV1_DATA,
-1 if any is shadowed/missing/mistargeted, 2 if the NAS is unreachable.
+1 if any is shadowed/missing/mistargeted, 2 if the NAS is unreachable, 3 if it
+refused our SSH key.  Only 1 and 3 raise the popup.
+
+A refused key means $NAKAMA has most likely rebooted and lost /share/homes, so
+sshd cannot read authorized_keys.  Fix: run nakama-firmware-fix interactively
+(it needs the password ~3 times).  See ../../nakama-firmware-update-fixes.md
+Issue 1.
 USAGE
 }
 
@@ -49,9 +57,12 @@ do
     shift
 done
 
+ssh_err=$(mktemp /tmp/$ME.stderr.XXXXXX)
+trap 'rm -f "$ssh_err"' EXIT
+
 # The remote half is deliberately self-contained and quoted-heredoc'd: every
 # path in it is a Nakama constant, so nothing needs interpolating from here.
-report=$(ssh -o BatchMode=yes -o ConnectTimeout=$SSH_TIMEOUT "$NAKAMA" bash -s <<'REMOTE'
+report=$(ssh -o BatchMode=yes -o ConnectTimeout=$SSH_TIMEOUT "$NAKAMA" bash -s 2>"$ssh_err" <<'REMOTE'
 cd /share/CACHEDEV1_DATA || exit 9
 
 for dir in */
@@ -93,6 +104,18 @@ rc=$?
 if (( rc != 0 )) || [[ -z $report ]]
 then
     echo "$ME: cannot read share layout from $NAKAMA (ssh rc=$rc)" >&2
+    [[ -s $ssh_err ]] && cat "$ssh_err" >&2
+
+    # Sort the persistent failures out of the transient ones.  Staying silent on
+    # a refused key let a 2026-08-26 reboot blind this check for seven hours.
+    case $(< "$ssh_err") in
+        *'Permission denied'*|*'Too many authentication failures'*|*'Host key verification failed'*)
+            echo "$ME: this is not transient; see '$ME --help'" >&2
+            printf '{ "message": "%s: %s refused our SSH key" }\n' "$ME" "$NAKAMA" > $MARKER
+            exit 3
+            ;;
+    esac
+
     exit 2
 fi
 

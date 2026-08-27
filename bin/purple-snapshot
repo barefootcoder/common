@@ -47,9 +47,21 @@ fi
 # survive a reboot; a plain `mkdir -p` here would silently recreate the share
 # root in RAM and back up into it.  Check every run, not just at setup.
 mount_point=$(ssh -n -p $dest_port $dest_host "df -P $dest_share 2>/dev/null | sed -n '2s/.* //p'")
-if [[ $mount_point != /share/CACHEDEV1_DATA ]]
+ssh_rc=$?
+
+# `$(...)` hides ssh's own status, so an unreachable host or a refused key
+# arrives here as an empty $mount_point.  Report those as what they are: for
+# seven hours on 2026-08-27 a key-auth lockout was alerting as a wrong mount
+# point, which points at entirely the wrong subsystem.
+if [[ $ssh_rc -ne 0 ]]
 then
-    bail "dest not on data volume ('${mount_point:-nothing}')"
+    bail "cannot reach $dest_host (ssh rc=$ssh_rc)"
+elif [[ -z $mount_point ]]
+then
+    bail "$dest_share missing on $dest_host"
+elif [[ $mount_point != /share/CACHEDEV1_DATA ]]
+then
+    bail "dest not on data volume ('$mount_point')"
 fi
 
 ssh -n -p $dest_port $dest_host "mkdir -p $dest_base"

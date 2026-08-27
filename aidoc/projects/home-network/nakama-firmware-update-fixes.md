@@ -8,7 +8,18 @@ QNAP firmware updates have a history of breaking configuration. This document tr
 ## Historical Firmware Update Issues
 
 ### Issue 1: Missing `/share/homes` Symlink
-**Affected:** Firmware updates (observed: November 2025)
+**Affected:** **ANY reboot** (observed: November 2025, 2026-06-20, 2026-08-26)
+
+> **Correction, 2026-08-27: firmware updates are not the cause, reboots are.**
+> This was misattributed because the first two occurrences happened to follow
+> update attempts. The 2026-08-26 occurrence followed a plain power-loss reboot
+> with no update involved, and the mechanism is now pinned down: `/share` is a
+> 16 MB tmpfs, QTS rebuilds share symlinks at boot only for shares in its
+> registry, and `homes` is the one share that is **not** in it. Direct evidence:
+> after that reboot, twelve `/share` symlinks carried an identical boot timestamp
+> (2026-08-26 20:33:31) and `homes` was the only one missing. So **expect this
+> after every Nakama reboot**, and do not wait for a firmware update to go
+> looking. Full detail: `nas-sync/summary:nakama-tmpfs-shadowing.md`.
 
 **Symptom:**
 - SSH login fails with: `Could not chdir to home directory /share/homes/<USER>: No such file or directory`

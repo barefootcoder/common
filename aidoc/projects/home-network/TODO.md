@@ -5,6 +5,74 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-09-03 (the "Internet UPS" failed to hold; user is investigating this one
+  personally, so do NOT go do it: from 2026-09-03 onward, surface it on every
+  project load until it is closed)**: There are **two** UPSes in the house, and
+  they need distinguishing by name:
+  - **Avalir UPS**: Avalir plus its monitor, hub, etc. An APC Back-UPS ES 650G1
+    (mfr 2024/08/20), the only one NUT monitors (`upsc apc` on Avalir).
+  - **Internet UPS**: the NAS, the router, and the fiber modem. Its job is keeping
+    the Internet up through a power cut. **Unmonitored: nothing logs its state.**
+
+  On **2026-08-26 20:31:46** a utility disturbance hit. The Avalir UPS transferred
+  and held. **The Internet UPS did not**, and the Internet went down: exactly the
+  thing it exists to prevent.
+
+  Evidence, all from Avalir's journal (it survived, so it is the witness):
+  - Avalir UPS logged `on battery` 20:31:47, `on line power` 20:31:52.
+  - Eero AP `d4:05:de:4e:b4:88` stopped beaconing **at 20:31:46**; by 20:32:02 NM
+    reported `ssid-not-found` (the SSID was gone outright, not just that BSSID);
+    `192.168.4.1` went unreachable at 20:32:02; Internet stayed down until
+    **20:33:57**. Duration and shape fit an Eero cold boot.
+  - Nakama cold-booted, up at **20:35:52**, logging "[Power] The system was not
+    shutdown properly last time".
+  - **`eno1` never lost carrier**: zero `r8169 eno1: Link is Down` events all day,
+    the `<avalir-lan-ip>` lease held throughout, and other wired hosts (`.45`, `.35`)
+    were still sending SSDP over it at 20:33:20.
+
+  So two independent loads on the Internet UPS (router, NAS) died in the same
+  second as a transfer event, while everything on the Avalir UPS and on the wired
+  segment survived. That the Internet UPS failed to carry its load is a strong
+  inference. The **mechanism is not established**, and every candidate needs
+  someone standing in front of the unit:
+  1. **Degraded or dead battery** (most likely; the classic silent failure): passes
+     utility through fine for months, then drops the load the instant it must
+     transfer. Check for a "Replace Battery" LED, check the battery date, run the
+     unit's self-test.
+  2. **Both the NAS and the router are in the surge-only outlet bank.** Consumer
+     UPSes usually split outlets into "battery backup + surge" and "surge only",
+     and this failure looks identical. Read the labels on the back.
+  3. **Overload**: NAS plus router plus modem against a small unit's VA rating.
+  4. Failing transfer relay or inverter.
+
+  The definitive test is to unplug the Internet UPS from the wall for ~10 seconds
+  and watch whether the load stays up. **Shut Nakama down cleanly first**, or the
+  test reproduces the exact hard power cut being investigated.
+
+  **Worth doing whatever the mechanism turns out to be**: give the Internet UPS
+  monitoring. Its USB into Nakama plus QTS's native support (Control Panel ->
+  External Device -> UPS) buys AC-fail events in the QuLog *and* a graceful
+  shutdown on low battery, instead of a NAS taking hard power cuts.
+
+  **Two doc gaps to close while the topology is fresh:**
+  - [README.md](README.md)'s "Power" section documents only the Avalir UPS. It
+    should name both UPSes, say what is on each, and record that Avalir's wired
+    switch is on **neither** (it rode the blip out). That last point also
+    partially answers the README's own standing question about Avalir's wired-path
+    power topology, opened after the 2026-08-16 outage.
+  - `/etc/nut/upsmon.conf` has `POLLFREQ 30`, commented "updated (was: 5) as per
+    Claude (Sonnet 4)". With `POLLFREQALERT 5`, onset is detected up to 30 s late,
+    so a logged `on battery`/`on line power` pair bounds the real outage only
+    loosely (this one was somewhere between 5 and 35 seconds, not 5). The README's
+    "about ten seconds apart" characterization of the solar switchover is partly
+    measuring the poll interval. Either say so there or put `POLLFREQ` back to 5.
+
+  Downstream fallout from this outage, tracked separately in
+  [nas-sync/TODO.md](nas-sync/TODO.md): the reboot wiped `/share/homes` on Nakama
+  and locked out SSH key auth.
+  _(added 2026-08-27 while investigating the `purple-snapshot` URGENT popup; dated
+  a week out at the user's request)_
+
 - **anytime**: Point the remaining `$SANDBOX` consumers at `bin/sandbox-id` instead
   of `local/vagrant-sandbox/bin/push-machine`, so they too stop needing the Vagrant
   dev sandbox booted. `bin/webcapture-sync` (`get_sandbox`, ~line 95) shells out to

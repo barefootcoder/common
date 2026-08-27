@@ -11,20 +11,47 @@ here, not there.**
 
 ## Outstanding
 
-- **next Nakama reboot (CONFIRM ONLY, no action)**: The 2026-08-12 registration of
-  `incrementals` as a real QNAP share is expected to make QTS rebuild its
-  `/share/incrementals` symlink automatically at boot. That inference is strong
-  but was not directly observed, so the next reboot (the pending firmware update
-  is the likely occasion) is the real test. Nothing to do in advance:
-  `bin/nakama-share-check` reports within 4 hours either way. If it *does* fail,
-  the share is registered but QTS is rebuilding from some registry other than
-  `/etc/config/smb.conf`, and that is the thread to pull.
-  _(added 2026-08-12 after the registration)_
+- **anytime (a design question, not a task: we may not be able to fix it, but
+  let's not just suffer forever)**: **make Nakama's `/share/homes` survive a
+  reboot, or stop depending on it for SSH key auth.** Established 2026-08-27
+  (see [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md)):
+  `/share` is a 16 MB tmpfs, QTS rebuilds share symlinks at boot only for shares
+  in its registry, and `homes` is the one share not in it. So **every** Nakama
+  reboot drops `/share/homes`, which takes `~/.ssh/authorized_keys` with it and
+  locks out key auth until someone logs in with a password and runs
+  `../nakama-firmware-fix`. Three occurrences so far (Nov 2025, 2026-06-20,
+  2026-08-26). It is also self-masking: the lockout disables
+  `bin/nakama-share-check`, the very thing that would report it.
 
-- **anytime (trivial, self-resolving)**: The `nakama-share-check` cron line added
-  to `conf/crontab/avalir.cron` goes live the next time an interactive tcsh runs
-  `makeln` on Avalir. Nothing to do unless you want it active sooner, in which
-  case run `makeln` there. _(added 2026-08-12)_
+  **It is genuinely unclear that anything can be done**, so treat this as an
+  investigation with a real chance of "no, we live with it". Rough candidates,
+  cheapest first, none of them validated:
+  1. **Register `homes` the way `incrementals` was registered** (2026-08-12, and
+     confirmed working through the 2026-08-26 reboot). Tempting, but `homes` is
+     not an ordinary share: it is the Samba home root
+     (`template homedir = /share/homes/DOMAIN=%D/%U`), so it may not be
+     registerable through the same web-UI path, and forcing it could confuse
+     QNAP's home-folders feature. Look first at whether the **home-folders feature
+     is simply switched off**, since that would explain why nothing rebuilds it.
+  2. **Move `authorized_keys` out of the home directory**: sshd's
+     `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`. Removes the dependency
+     entirely, but QTS regenerates `/etc/` from its config partition at boot, so
+     this may not survive either -- and if it survives a reboot but not a firmware
+     update, we have traded one recurrence for a rarer, more confusing one. Verify
+     persistence across an actual reboot before trusting it.
+  3. **Recreate the symlink at boot from outside**: a QNAP autorun script
+     (`/mnt/HDA_ROOT/autorun.sh`, which QTS does run at boot and does persist), or
+     failing that a short retry loop on Avalir that fixes it via a password-less
+     path. Ugly, but it is the option that does not depend on QTS cooperating.
+  4. **Accept it and make it cheap**: leave the lockout, but make it *loud and
+     self-explaining* rather than a misattributed popup. Partly done already by
+     the monitoring fixes in this file's sibling item, so the residual cost is one
+     interactive password run per reboot. Given Nakama reboots roughly a few times
+     a year, this may honestly be the right answer.
+
+  Whatever the outcome, **record it here rather than re-deriving it next time**:
+  three sessions have now diagnosed this from scratch, twice blaming firmware
+  updates. _(added 2026-08-27 at the user's request, after the third occurrence)_
 
 - **2026-08-26 (SOAK ENDS: Phase B purge for `zadash/` AND `avalir/`)** -- Phase A ran
   on **2026-07-27**, the first deletions under the invariant-#3 exception. Both sets are
@@ -451,6 +478,64 @@ reference doc. The follow-ups it surfaced are the items below.
   cosmetic migration artifact, harmless). _(added 2026-06-20)_
 
 ## Done
+
+- ~~2026-08-12~~: `nakama-share-check`'s cron line is live on Avalir. Confirmed
+  2026-08-27: `crontab -l` carries `0 */4 * * *` for it, byte-identical to
+  `conf/crontab/avalir.cron`, so makeln has picked it up.
+  _(added 2026-08-12, completed 2026-08-27)_
+
+- ~~2026-08-27~~: **the two monitoring gaps the lockout exposed, both fixed.**
+  1. `bin/purple-snapshot`'s data-volume guard now checks ssh's exit status
+     separately instead of inferring everything from an empty `$mount_point`,
+     which is how a key-auth lockout came to alert as
+     `dest not on data volume ('nothing')`. Four distinct messages now:
+     `cannot reach <host> (ssh rc=N)`, `<share> missing on <host>`,
+     `dest not on data volume ('<real mount point>')`, and success. All four
+     verified, plus the happy path.
+  2. `bin/nakama-share-check` now sorts persistent SSH failures out of transient
+     ones. It captures ssh's stderr and, on `Permission denied` /
+     `Too many authentication failures` / `Host key verification failed`, exits
+     **3** and drops the marker (`<host> refused our SSH key`) instead of exiting
+     2 in silence. A timeout or an unresolvable host still exits 2 quietly, as
+     designed. `--help` documents exit 3 and points at the fix. Both branches
+     verified.
+
+  _(added 2026-08-27, completed 2026-08-27)_
+
+- ~~2026-08-27~~: **Nakama SSH key-auth lockout after the 2026-08-26 unclean
+  reboot.** The Internet UPS failed to hold through a 20:31:46 utility
+  disturbance (that half is still open, in [../TODO.md](../TODO.md)); Nakama
+  cold-booted at 20:35:52, and the tmpfs reboot wiped `/share/homes`, so sshd
+  could not read `/share/homes/nami/.ssh/authorized_keys` and key auth was
+  refused with `Permission denied (publickey,password,keyboard-interactive)`.
+  `purple-snapshot`'s 03:00 run therefore bailed, and because its data-volume
+  guard captures the output of `ssh ... df -P /share` without checking ssh's exit
+  status, it reported the misleading `dest not on data volume ('nothing')` and
+  raised that as the URGENT popup.
+
+  Fixed by running `../nakama-firmware-fix` interactively (the user, since key
+  auth was the thing down). Then verified: key auth back; `bin/nakama-share-check
+  -v` reports all 13 shares `ok`; `purple-snapshot` re-run by hand caught up the
+  missed `2026-08-27/` snapshot (104,864 files / 1010M, matching the prior two
+  nights), which cleared its own marker and stopped the popup respawning.
+  _(added 2026-08-27, completed 2026-08-27)_
+
+- ~~2026-08-27~~: **"next Nakama reboot" confirmation: the registration WORKED.**
+  The 2026-08-12 registration of `incrementals` as a real QNAP share was expected
+  to make QTS rebuild its `/share/incrementals` symlink at boot, but that was an
+  inference from symlink timestamps, not an observation. The 2026-08-26 reboot
+  settled it, **directly**: `ls -l /share` shows 12 share symlinks created in one
+  batch at **2026-08-26 20:33:31** (boot), `incrementals` among them, against
+  `homes` alone stamped 2026-08-27 04:24:32 by the repair script. So QTS does
+  rebuild from the registry `incrementals` was added to, and the thread about
+  "some other registry" does not need pulling.
+
+  It also resolves, by exclusion, the loose end
+  [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md) left
+  open: `homes` had a symlink but no `smb.conf` stanza, and its survival across
+  reboots "rests on a mechanism we have not identified". There is no such
+  mechanism: `homes` is the one share QTS does **not** rebuild.
+  _(added 2026-08-12, completed 2026-08-27)_
 
 - ~~2026-08-12~~: Nakama `/share/incrementals` tmpfs shadowing, found and fixed
   the same day. `purple-snapshot` had been backing up into a 16 MB RAM disk since
