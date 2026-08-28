@@ -1,0 +1,110 @@
+---
+name: x-reword
+description: Revise the messages of already-made, unpushed commits.  Invoke when the user wants to fix, trim, or reword commit messages before a push (typically ahead of `vp1`/`vc push-some`), or says something like "clean up those commit messages" or "these are too verbose".  Handles the OLDEST unpushed commits, since those are the ones that get pushed first.  Do NOT invoke to write a message for a commit that has not been made yet: that is `/x-commit`.
+allowed-tools: Bash(bin/git-reword-batch *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, AskUserQuestion
+---
+
+# Reword Unpushed Commits
+
+You are revising the commit messages of commits that already exist but have not been pushed.
+The tree is never touched: only commit objects are rewritten.
+
+**The mechanical work belongs to `bin/git-reword-batch`.  Never run `git rebase` yourself.**
+These repos are shared between machines by Syncthing, so a rebase in the live repo moves the
+branch once per commit and syncs every intermediate state to the peers.  The script computes
+the whole rewrite in a clone outside the synced tree and lands it as a single compare-and-swap
+ref flip.
+
+## Step 1: Establish the range
+
+Ask the user how many commits, unless they already said.  The unit is **oldest-first**, because
+that is the order `vc push-some` sends them: `vp1 44` pushes the oldest 44.  So "the ones I'm
+about to push" means the oldest N, never the most recent N.
+
+```bash
+bin/git-reword-batch -r <repo> -p -c <n|all> -o <file>
+```
+
+`-c all` takes every unpushed commit.  The script prints the proposal path and reports the
+denominator (`proposal for 44 of 81 unpushed commits`) so the scope is visible before anyone
+starts editing.
+
+## Step 2: Read the proposal and draft improvements
+
+Read the file.  Each block is one commit: `#|` lines are the original for reference and are
+ignored on read; everything else in the block is the new message and is what you edit.
+
+Draft better messages where they are warranted.  The user's stock complaint about their own
+messages is verbosity, so bias toward cutting.  Apply `/x-commit`'s message rules: imperative
+mood, uncapitalised subject, no trailing period, a body only for the non-obvious *why*, ASCII
+with em-dashes closed up, and the AI-attribution block left exactly as it is.
+
+**Then invoke `/x-audience` on your drafts** before showing the user anything: it is much cheaper
+to cut before review than after.
+
+Leave a block completely alone when its message is already fine.  The script compares old to new
+and only rewrites what actually changed, so an untouched block costs nothing.
+
+## Step 3: Show the user, and let them edit
+
+Summarise what you changed and why, grouped by kind of change (too verbose, wrong mood, subject
+does not match the diff, and so on) rather than commit by commit.  Give them the file path so
+they can edit it directly in vim.  They may rewrite anything you drafted.
+
+Do not proceed until they say to.
+
+## Step 4: Apply
+
+```bash
+bin/git-reword-batch -r <repo> -a <file>
+```
+
+The script refuses rather than guesses.  Expect it to stop if:
+
+- a commit in the proposal is no longer unpushed (someone pushed while you worked): re-propose
+- the branch moved since the proposal was generated: the compare-and-swap declines the flip
+- a configured writer is unreachable
+
+**An unreachable peer is a stop, not a warning.**  A machine that Syncthing cannot reach also
+cannot be checked for concurrent work, and an unreachable peer here usually means something worth
+fixing on its own merits.  Report it to the user rather than working around it.  Only if they
+explicitly say that peer cannot interfere, re-run adding `-q <device>`.
+
+## Step 5: Confirm
+
+Show the resulting `git log` for the range.  Confirm the commit *count* is unchanged: that is the
+signature of the one genuinely destructive failure mode, where commits outside the edited range
+get dropped.
+
+## If something went wrong
+
+`bin/git-reword-batch -r <repo> -R` rolls the branch back to the pre-rewrite head recorded in the
+journal.  It works as long as the old objects are still present, which is why `gc.auto` is 0.
+
+`bin/git-reword-batch -r <repo> -s` reports journal state and whether Syncthing has left conflict
+files on the refs.
+
+### Recovering from a peer collision
+
+If a peer committed while a rewrite was landing, you get a divergence: a `.sync-conflict` file on
+the ref, with one side holding the rewritten history and the other the peer's new commit.
+**Nothing is lost.**  Objects from both sides survive, and the journal at
+`~/local/git-rewrite/<repo>.jsonl` records `old_head` and `new_head` for every rewrite this
+machine performed.  The procedure:
+
+1. Read the journal: this machine rewrote `old_head` into `new_head`.
+2. Any commit reachable from the conflicting ref but from neither `old_head` nor `new_head` is
+   the peer's genuine work.
+3. Rebase those commits onto `new_head`.
+4. Flip with a three-argument `git update-ref` so the move is still a compare-and-swap.
+5. `syncthing-rescan --path "$(git rev-parse --absolute-git-dir)"`.
+
+There is deliberately no script for this yet.  Write one if you are the agent that meets the
+first real collision and its actual shape justifies it, and record what you learned here.
+
+## Adding a repo to the scheme
+
+`conf/git-peers.conf` maps a repo's `origin` URL to the machines that might write to it and the
+Syncthing folders carrying it.  A repo with no section is refused outright.  A repo flagged
+`shared = yes` (CE, which other developers push to) is refused for rewriting, because commits can
+arrive there from a direction Syncthing cannot see.

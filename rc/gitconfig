@@ -38,3 +38,10 @@
 [credential "https://gist.github.com"]
 	helper =
 	helper = !/usr/bin/gh auth git-credential
+[gc]
+	# Auto-gc is off everywhere on purpose.  The repos under /export/proj are propagated by
+	# Syncthing rather than by a remote, so a loose object that has not replicated yet can be its
+	# only copy in the cluster, and gc prunes exactly those.  It also silently destroys dropped
+	# stashes that are still recoverable via the reflog.  Run `git-gc-safe` when a repo needs
+	# packing: it gates on peer sync state and reports what it is about to destroy first.
+	auto = 0

@@ -1,0 +1,522 @@
+#! /usr/bin/env perl
+
+use myperl::Pxb;
+use autodie ':all';
+
+use JSON::PP							;
+use File::Temp			qw< tempdir  >	;
+use File::Path			qw< make_path >	;
+use POSIX				qw< strftime >	;
+
+
+opts <<'-';
+	[-D] -r <repo> { -p -c <count> [-o <file>] | -a <file> [-q <devices>] | -R | -s }
+	-D : debug mode
+	-r : <path> of the repo to operate on (REQUIRED; never inferred from cwd)
+	-p : propose; writes an editable message file for the OLDEST unpushed commits
+	-c : how many <count> unpushed commits to include, oldest first, or `all`
+	-o : <file> to write the proposal to (default: a temp file, whose path is printed)
+	-a : apply the <file> proposed by -p, after you have edited it
+	-q : comma-separated <devices> to treat as quiet even though Syncthing cannot reach them
+	-R : roll the branch back to the pre-rewrite head recorded in the journal
+	-s : status: journal state, and whether a ref conflict is present
+-
+
+# The rewrite never happens in the live repo.  A `git rebase` there would write .git/rebase-merge/
+# state and move the branch once per commit, and every one of those intermediate states syncs to the
+# peers.  Instead the whole rewrite is computed in a throwaway clone outside the synced tree, and
+# lands in two steps: `git fetch` (objects only, ref untouched, old history still live) and then a
+# single compare-and-swap `update-ref`.  That shrinks the window in which a peer can collide from
+# the duration of the rebase down to one atomic ref write.
+
+my $PEER_CONF = path($0)->absolute->parent->parent->child(qw< conf git-peers.conf >);
+my $JOURNAL_DIR = path($ENV{HOME})->child(qw< local git-rewrite >);
+
+our $CLONE_DIR;
+
+my $repo = $OPT{r} // usage_error("must supply -r");
+   $repo = path($repo)->absolute;
+fatal("not a directory: $repo") unless -d $repo;
+$OPT{o} = path($OPT{o})->absolute if $OPT{o};
+
+# Everything below runs with the target repo as cwd.  That keeps `git -C` out of the picture (it
+# costs a permission prompt per call for an agent) and, more importantly, means the helpers we shell
+# out to (`git-helper-local-commits`, `syncthing-rescan`) see the repo we were pointed at rather
+# than wherever the caller happened to be standing.
+my $toplevel = sh(git => -C => "$repo", qw< rev-parse --show-toplevel >)
+		or fatal("not a git repo: $repo");
+$repo = path($toplevel);
+chdir "$repo";
+
+my $origin = git_out(qw< remote get-url origin >)
+		or fatal("no `origin` remote: cannot identify this repo in $PEER_CONF");
+my $conf = read_peer_conf($origin);
+my $branch = git_out(qw< rev-parse --abbrev-ref HEAD >);
+
+debuggit(2 => "repo:", $repo, "origin:", $origin, "branch:", $branch);
+
+if    ($OPT{p})  { do_propose()  }
+elsif ($OPT{a})    { do_apply()    }
+elsif ($OPT{R}) { do_rollback() }
+elsif ($OPT{s})   { do_status()   }
+else                   { usage_error("must supply one of -p, -a, -R, or -s") }
+
+exit 0;
+
+
+######################################################################
+# modes
+
+sub do_propose
+{
+	my $count = $OPT{c} // usage_error("-p requires -c");
+	my @unpushed = unpushed_commits();
+	fatal("nothing unpushed in $conf->{name}") unless @unpushed;
+
+	my $n = $count eq 'all' ? scalar @unpushed : $count;
+	fatal("-c must be a positive integer or `all`") unless $n =~ /^\d+$/ and $n > 0;
+	fatal("only " . @unpushed . " unpushed commits; cannot take $n") if $n > @unpushed;
+
+	# `git-helper-local-commits` lists newest first, but everything downstream of here is oldest
+	# first: that is both the order `vc push-some` will send them and the order a human reads them.
+	my @targets = (reverse @unpushed)[0 .. $n - 1];
+
+	my $out = $OPT{o} ? path($OPT{o}) : path(tempdir(CLEANUP => 0))->child('reword-msgs.txt');
+	my $fh = $out->openw_utf8;
+	print $fh proposal_header($n, scalar @unpushed);
+	print $fh proposal_block($_) foreach @targets;
+	close $fh;
+
+	say "$out";
+	say STDERR "proposal for $n of " . @unpushed . " unpushed commits in $conf->{name}";
+	return;
+}
+
+sub do_apply
+{
+	my $file = path($OPT{a});
+	fatal("no such file: $file") unless -e $file;
+	my @edits = parse_proposal($file);
+	fatal("proposal contains no commits") unless @edits;
+
+	# Refuse before doing any work if the ground has shifted under the proposal.
+	my %unpushed = map { $_ => 1 } unpushed_commits();
+	foreach my $e (@edits)
+	{
+		fatal("commit $e->{sha} is no longer unpushed; re-run with -p")
+				unless $unpushed{ $e->{sha} };
+	}
+	my @changed = grep { $_->{new} ne $_->{old} } @edits;
+	unless (@changed)
+	{
+		say STDERR "no messages changed; nothing to do";
+		return;
+	}
+	say STDERR sprintf("%d of %d messages changed", scalar @changed, scalar @edits);
+
+	my $old_head = git_out(qw< rev-parse HEAD >);
+	# The oldest commit in range normally has a parent to rebase onto, but it IS the root when every
+	# commit in the repo is unpushed (a young repo, or `-c all` on one that has never been pushed).
+	# Asked via `rev-list --parents` rather than `<sha>^` so the root case is an empty answer rather
+	# than a fatal splashed across the user's terminal.
+	my (undef, $base) = split ' ', git_out(qw< rev-list --parents -n 1 >, $edits[0]{sha});
+
+	my $new_head = rewrite_in_clone($base, \@edits);
+	fatal("rewrite produced no new head") unless $new_head;
+	fatal("rewrite produced an identical head; nothing landed") if $new_head eq $old_head;
+
+	# Objects first: additive, harmless, and invisible to the peers' notion of the branch.  Only
+	# once every peer HAS them do we move the ref, which inverts the ref-before-objects race that
+	# would otherwise be at its worst for a rewrite this size.
+	say STDERR "fetching rewritten objects into $conf->{name}...";
+	git_run('fetch', '--no-tags', "$CLONE_DIR", $branch);
+	fatal("object fetch did not land $new_head") unless commit_exists($new_head);
+
+	rescan();
+	wait_for_peers();
+
+	say STDERR "flipping $branch: $old_head -> $new_head";
+	journal_write(old_head => $old_head, new_head => $new_head, count => scalar @changed);
+	# Three-argument form: a compare-and-swap.  If anything moved the branch while we were
+	# computing (this machine committing, or a peer's ref arriving), this refuses rather than
+	# clobbering.
+	git_run('update-ref', "refs/heads/$branch", $new_head, $old_head);
+	rescan();
+
+	say STDERR "done; rollback with: $ME -r $repo -R";
+	return;
+}
+
+sub do_rollback
+{
+	my $j = journal_last() or fatal("no rewrite recorded for $conf->{name}");
+	my $cur = git_out(qw< rev-parse HEAD >);
+	fatal("HEAD is $cur, but the journal's rewrite produced $j->{new_head}; refusing to guess")
+			unless $cur eq $j->{new_head};
+	fatal("pre-rewrite head $j->{old_head} is no longer an object (gc ran?)")
+			unless commit_exists($j->{old_head});
+
+	git_run('update-ref', "refs/heads/$branch", $j->{old_head}, $j->{new_head});
+	rescan();
+	say STDERR "rolled $branch back to $j->{old_head}";
+	return;
+}
+
+sub do_status
+{
+	my $j = journal_last();
+	if ($j)
+	{
+		say "last rewrite : $j->{when}";
+		say "  old head   : $j->{old_head}";
+		say "  new head   : $j->{new_head}";
+		say "  messages   : $j->{count}";
+		my $cur = git_out(qw< rev-parse HEAD >);
+		say "  current    : $cur" . ($cur eq $j->{new_head} ? "  (as expected)" : "  *** MOVED ***");
+		say "  old head still present: " . (commit_exists($j->{old_head}) ? "yes" : "NO (gc ran)");
+	}
+	else
+	{
+		say "no rewrite recorded for $conf->{name}";
+	}
+
+	my @conflicts = ref_conflicts();
+	if (@conflicts)
+	{
+		say "";
+		say "*** Syncthing conflict files present on refs: ***";
+		say "  $_" foreach @conflicts;
+		say "";
+		say "A peer committed while a rewrite was landing.  All objects from both sides survive.";
+		say "Recovery: read the journal above, find commits reachable from the conflicting ref";
+		say "but from neither old_head nor new_head -- those are the peer's real work -- and";
+		say "rebase them onto new_head, then flip with a three-argument update-ref.";
+	}
+	return;
+}
+
+
+######################################################################
+# the rewrite itself
+
+sub rewrite_in_clone
+{
+	my ($base, $edits) = @_;
+
+	my $tmp = tempdir("git-reword-XXXXXX", TMPDIR => 1, CLEANUP => 0);
+	$CLONE_DIR = "$tmp/clone";
+	say STDERR "computing rewrite in $CLONE_DIR (outside the synced tree)";
+	sh(git => clone => -q => '--no-hardlinks', '--branch', $branch, "$repo", $CLONE_DIR);
+
+	my $msgdir = path($tmp)->child('msgs');
+	make_path("$msgdir");
+
+	# The todo must list EVERY commit from the base to the tip, not just the ones being reworded:
+	# writing it wholesale replaces git's own plan, so any commit omitted here is simply dropped
+	# from the branch.  The proposal covers only the oldest N, and the newer ones must ride through
+	# untouched.
+	my @range = defined $base ? git_out(qw< rev-list --reverse >, "$base..HEAD")
+	                          : git_out(qw< rev-list --reverse HEAD >);
+	my %new_msg = map { $_->{sha} => $_->{new} } grep { $_->{new} ne $_->{old} } @$edits;
+
+	# pick/exec pairs rather than `reword` steps: `reword` hands the editor a message with no
+	# indication of WHICH commit it belongs to, so two commits sharing a subject are
+	# indistinguishable, while `exec git commit --amend -F <file>` names its message explicitly.
+	my @todo;
+	my $i = 0;
+	foreach my $sha (@range)
+	{
+		push @todo, "pick $sha";
+		next unless exists $new_msg{$sha};
+		my $mf = $msgdir->child(sprintf("%03d.msg", ++$i));
+		$mf->spew_utf8($new_msg{$sha} . "\n");
+		push @todo, qq{exec git commit -q --amend --no-verify --allow-empty -F "$mf"};
+	}
+	fatal("internal error: todo covers $i commits, expected " . keys(%new_msg))
+			unless $i == keys %new_msg;
+	my $todo_file = path($tmp)->child('todo');
+	$todo_file->spew_utf8(join("\n", @todo) . "\n");
+
+	# --committer-date-is-author-date keeps the history's visible dates intact.  Without it every
+	# rewritten commit takes `now` as its committer date, which is why earlier rebases in this repo
+	# left runs of commits all sharing one timestamp.
+	local $ENV{GIT_SEQUENCE_EDITOR} = qq{cp "$todo_file"};
+	my $rc = system(qw< git -C >, $CLONE_DIR,
+			'-c', 'core.commentString=#~#~',
+			qw< rebase -q --committer-date-is-author-date -i >,
+			(defined $base ? $base : '--root'));
+	fatal("rebase failed in the scratch clone; nothing was touched in $repo") if $rc != 0;
+
+	return sh(git => -C => $CLONE_DIR, qw< rev-parse HEAD >);
+}
+
+
+######################################################################
+# proposal file
+
+sub proposal_header
+{
+	my ($n, $total) = @_;
+	return <<"HDR";
+#~ git-reword-batch proposal: $conf->{name}
+#~ $n of $total unpushed commits, OLDEST first (the order `vc push-some` will send them).
+#~
+#~ Each block is one commit.  The `#|` lines are the ORIGINAL message, kept for
+#~ reference and ignored on read.  Everything else in the block is the NEW message:
+#~ edit it freely.  Leave a block alone to keep that message unchanged.
+#~
+#~ Do not reorder blocks or edit the `=== <sha> ===` lines.
+#~ Lines starting with `#~` are stripped.
+
+HDR
+}
+
+sub proposal_block
+{
+	my ($sha) = @_;
+	my $msg  = git_out('log', -1 => '--format=%B', $sha);
+	my $date = git_out('log', -1 => '--format=%ad', '--date=short', $sha);
+	my $short = git_out('rev-parse', '--short', $sha);
+	$msg =~ s/\s+\z//;
+	(my $quoted = $msg) =~ s/^/#| /mg;
+	$quoted =~ s/^#\| $/#|/mg;
+	return "=== $short $date ===\n$quoted\n$msg\n\n";
+}
+
+sub parse_proposal
+{
+	my ($file) = @_;
+	my @edits;
+	my $cur;
+	foreach my $line (split /\n/, $file->slurp_utf8)
+	{
+		if ($line =~ /^=== ([0-9a-f]{7,40}) /)
+		{
+			push @edits, $cur if $cur;
+			$cur = { sha => $1, new => '' };
+			next;
+		}
+		next unless $cur;
+		next if $line =~ /^#[~|]/;
+		$cur->{new} .= "$line\n";
+	}
+	push @edits, $cur if $cur;
+
+	foreach my $e (@edits)
+	{
+		$e->{sha} = git_out('rev-parse', $e->{sha});
+		$e->{old} = git_out('log', -1 => '--format=%B', $e->{sha});
+		s/\s+\z// foreach @{$e}{qw< new old >};
+		fatal("empty message for $e->{sha}") unless length $e->{new};
+	}
+	return @edits;
+}
+
+
+######################################################################
+# Syncthing gate
+
+sub syncthing_api
+{
+	my ($endpoint) = @_;
+	state $key = do { my $c = path($ENV{HOME})->child(qw< .config syncthing config.xml >)->slurp;
+			$c =~ m{<apikey>([^<]+)</apikey>} ? $1 : undef };
+	state $gui = do { my $c = path($ENV{HOME})->child(qw< .config syncthing config.xml >)->slurp;
+			$c =~ m{<gui[^>]*>.*?<address>([^<]+)</address>}s ? $1 : '127.0.0.1:8384' };
+	return unless $key;
+	my $out = eval { sh(curl => -s => -m => 10, -H => "X-API-Key: $key",
+			"http://$gui/rest/$endpoint") };
+	return $out ? eval { decode_json($out) } : undef;
+}
+
+sub syncthing_devices
+{
+	state $map = do {
+		my $c = path($ENV{HOME})->child(qw< .config syncthing config.xml >)->slurp;
+		my %m;
+		while ($c =~ /<device id="([^"]+)"\s+name="([^"]*)"/g) { $m{$2} = $1 }
+		\%m;
+	};
+	return $map;
+}
+
+sub wait_for_peers
+{
+	# A repo outside every Syncthing folder has no peers by definition, so there is nothing to gate
+	# on.  This is what makes the tool usable on an ordinary single-machine repo, and it is also
+	# what lets the test suite exercise the rewrite path without touching the real cluster.
+	unless (repo_is_synced())
+	{
+		say STDERR "$repo is not inside a Syncthing folder; no peers to wait for";
+		return;
+	}
+
+	my $devices = syncthing_devices();
+	my @writers = grep { my $w = $_; $w ne hostname_short() }
+			expand_writers($conf->{writers}, [keys %$devices]);
+	unless (@writers)
+	{
+		say STDERR "no remote writers configured for $conf->{name}; skipping sync gate";
+		return;
+	}
+
+	my $conns = syncthing_api('system/connections');
+	unless ($conns)
+	{
+		say STDERR "WARNING: cannot reach the Syncthing API; skipping the sync gate";
+		return;
+	}
+
+	my %quiet = map { $_ => 1 } split /,/, ($OPT{q} // '');
+	my @unreachable;
+	foreach my $w (@writers)
+	{
+		next if $quiet{$w};
+		my $id = $devices->{$w} or next;
+		push @unreachable, $w unless $conns->{connections}{$id}{connected};
+	}
+	if (@unreachable)
+	{
+		say STDERR "";
+		say STDERR "STOPPING: these writers are unreachable: @unreachable";
+		say STDERR "";
+		say STDERR "A peer that cannot be reached also cannot be checked for concurrent work, and";
+		say STDERR "an unreachable machine here usually means something worth fixing on its own";
+		say STDERR "merits.  Nothing has been changed in $conf->{name}: the rewrite is sitting in";
+		say STDERR "the scratch clone and its objects are already fetched, but the branch has NOT";
+		say STDERR "moved.";
+		say STDERR "";
+		say STDERR "If you know that peer cannot interfere, re-run with -a adding:";
+		say STDERR "    -q " . join(",", @unreachable);
+		fatal("unreachable writers: @unreachable");
+	}
+
+	say STDERR "waiting for peers to receive the new objects...";
+	foreach my $folder (@{ $conf->{folders} })
+	{
+		foreach my $w (@writers)
+		{
+			next if $quiet{$w};
+			my $id = $devices->{$w} or next;
+			my $tries = 0;
+			while ($tries++ < 30)
+			{
+				my $c = syncthing_api("db/completion?folder=$folder&device=$id");
+				last unless $c;
+				last if ($c->{completion} // 0) >= 100;
+				sleep 2;
+			}
+			debuggit(2 => "folder", $folder, "device", $w, "settled after", $tries, "tries");
+		}
+	}
+	return;
+}
+
+sub expand_writers
+{
+	my ($patterns, $known) = @_;
+	my @out;
+	foreach my $p (@$patterns)
+	{
+		if ($p =~ /\*$/) { my $pre = substr($p, 0, -1); push @out, grep { /^\Q$pre\E/ } @$known }
+		else             { push @out, $p                                                       }
+	}
+	return @out;
+}
+
+sub rescan { sh('syncthing-rescan', '--path', git_out(qw< rev-parse --absolute-git-dir >)) }
+
+sub repo_is_synced
+{
+	state $synced = do {
+		my $c = path($ENV{HOME})->child(qw< .config syncthing config.xml >)->slurp;
+		my $hit = 0;
+		while ($c =~ /<folder\s[^>]*\bid="([^"]+)"[^>]*\bpath="([^"]+)"/g)
+		{
+			my ($id, $p) = ($1, $2);
+			next unless length $id;					# an empty id is a config stub, not a folder
+			$p =~ s{^~}{$ENV{HOME}};
+			$hit = 1, last if index("$repo/", "$p/") == 0;
+		}
+		$hit;
+	};
+	return $synced;
+}
+
+
+######################################################################
+# journal (deliberately NOT in the synced tree: it records what THIS machine did)
+
+sub journal_file
+{
+	make_path("$JOURNAL_DIR") unless -d $JOURNAL_DIR;
+	(my $key = $conf->{name}) =~ s/\W+/-/g;
+	return $JOURNAL_DIR->child("$key.jsonl");
+}
+
+sub journal_write
+{
+	my (%rec) = @_;
+	$rec{when} = strftime("%Y-%m-%d %H:%M:%S", localtime);
+	$rec{repo} = "$repo";
+	$rec{branch} = $branch;
+	my $fh = journal_file()->opena_utf8;
+	print $fh JSON::PP->new->canonical->encode(\%rec), "\n";
+	close $fh;
+	return;
+}
+
+sub journal_last
+{
+	my $f = journal_file();
+	return unless -e $f;
+	my @lines = grep { /\S/ } split /\n/, $f->slurp_utf8;
+	return unless @lines;
+	return eval { decode_json($lines[-1]) };
+}
+
+
+######################################################################
+# helpers
+
+sub read_peer_conf
+{
+	my ($url) = @_;
+	fatal("missing peer map: $PEER_CONF") unless -e $PEER_CONF;
+	my ($section, %found);
+	foreach my $line (split /\n/, $PEER_CONF->slurp_utf8)
+	{
+		next if $line =~ /^\s*(#|$)/;
+		if    ($line =~ /^\s*\[(.+?)\]\s*$/)          { $section = $1                          }
+		elsif ($line =~ /^\s*(\w[\w-]*)\s*=\s*(.*?)\s*$/ and defined $section)
+		{
+			$found{$section}{$1} = $2;
+		}
+	}
+	my $c = $found{$url}
+			or fatal("no section for `$url` in $PEER_CONF -- add one before operating on this repo");
+	$c->{writers} = [ split ' ', $c->{writers} // '' ];
+	$c->{folders} = [ split ' ', $c->{folders} // '' ];
+	$c->{name} //= 'unknown';
+	fatal("$c->{name} is shared with other developers; history rewriting is not supported for it")
+			if ($c->{shared} // '') eq 'yes';
+	return $c;
+}
+
+# `git-helper-local-commits` abbreviates; everything here compares full SHAs, so normalise once at
+# the boundary rather than making every caller remember which form it is holding.
+sub unpushed_commits
+{
+	return map { git_out('rev-parse', $_) } grep { /^[0-9a-f]{7,}$/ } sh('git-helper-local-commits');
+}
+sub commit_exists    { my $t = eval { git_out('cat-file', -t => $_[0]) }; return ($t//'') eq 'commit' }
+sub hostname_short   { state $h = sh('hostname', '-s'); return $h }
+sub git_out          { return sh(git => @_) }
+sub git_run          { sh(git => @_); return }
+
+sub ref_conflicts
+{
+	my $gd = git_out(qw< rev-parse --absolute-git-dir >);
+	return sort map { s{^\Q$gd\E/}{}r }
+			grep { -f } bash -c => qq{ls -1 "$gd"/refs/heads/*sync-conflict* "$gd"/*sync-conflict* 2>/dev/null};
+}

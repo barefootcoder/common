@@ -202,7 +202,10 @@ When asked to amend a commit (e.g., to fold in additional changes):
 
 - **No amending pushed commits** - verify with `git status` first
 - **No `--no-verify`** unless explicitly requested
-- **No interactive rebase** - this skill handles simple commits only
+- **No history rewriting in THIS skill** - it handles simple commits only.  Rewriting commit
+  messages further back belongs to `/x-reword`.  Never reach for a bare `git rebase -i` here: a
+  rebase in the live repo moves the branch once per commit, and every intermediate state syncs to
+  the other machines.
 - Before amending, confirm HEAD is the user's commit
 - **Inspect staged state with `git status --porcelain`** or `git diff --cached --name-only`—not `git status -s | grep`.  The user's `color.ui = always` makes anchored greps on colored git output silently fail (see global `CLAUDE.md`).
 
