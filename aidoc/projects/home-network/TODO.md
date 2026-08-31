@@ -73,6 +73,22 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-08-27 while investigating the `purple-snapshot` URGENT popup; dated
   a week out at the user's request)_
 
+- **anytime**: Build a durable isolation platform for Avalir's Logitech Z407
+  subwoofer, replacing the interim cardboard box (unstable, and it will compress
+  permanently). **Only needed if the box stops sufficing or collapses:** the bass
+  complaint itself is already resolved via the dial's bass control. Recommended
+  build: a 12x12 concrete paver (~$2 – 4, ~18 lbs) on soft **open-cell** foam (old
+  couch cushion / memory-foam bath mat), sub on the paver. The added mass is the
+  point: the sub is only ~6 – 8 lbs, so commercial anti-vibration pads (rated for
+  150 – 200 lb appliances) barely deflect under it and buy almost nothing. Free
+  lever to try first: **placement**, since a cornered sub picks up +6 to +12 dB
+  of boundary reinforcement, and contact with a wall or desk leg is a direct
+  structural path. The box is also a diagnostic: if raising the sub helps, the
+  path is structure-borne and this build is worth it; if not, the rest is
+  airborne and only level cuts or relocation will touch it. Alternative builds
+  and full reasoning in `summary:avalir-subwoofer-bass.md`.
+  _(added 2026-08-30 during the Avalir subwoofer bass investigation)_
+
 - **anytime**: Point the remaining `$SANDBOX` consumers at `bin/sandbox-id` instead
   of `local/vagrant-sandbox/bin/push-machine`, so they too stop needing the Vagrant
   dev sandbox booted. `bin/webcapture-sync` (`get_sandbox`, ~line 95) shells out to

@@ -386,6 +386,9 @@ script's bare name.
 - **[summary:vim-control-key-map-bug.md](summary:vim-control-key-map-bug.md)**: OPEN. Long-running vim sessions silently stop firing **every** `<C-x>` mapping until restarted (hits the `timer` vim on Avalir and plain `vim -S` on Haven alike). Root cause is vim's sticky `seenModifyOtherKeys` flag (vim/vim#9014), fixed upstream by patch **9.0.0930**'s `'keyprotocol'` option; both boxes ship 8.2.3995. A vim **9.2 AppImage is ON TRIAL** at `~/local/vim/vim` from 2026-07-31, wired in via the `timer` alias, Avalir-only and timer-only. **Verdict due 2026-08-21 -- do NOT remove the `~/local/log/vimkeys/` instrumentation before then.** Read it before touching vim configs, the `timer` alias, or `rc/exrc`: it records several traps, including that `~/.exrc` (not `~/.vimrc`) is the global config, that adding a `~/.vimrc` would silently disable it, and that `local/tyr/` is a dead legacy host.
 - **[keyboard-click-shortcuts.md](keyboard-click-shortcuts.md)**: Mouse clicks bound to the keyboard (`<Mod4>z` = left click, `<Mod4>x` = double, `<Mod4>KP_Enter` = middle, etc.) via `bin/safe-click`. **Read this if the user mentions `<Meta>z` or "the click shortcut".** Also records the Vivaldi menu gotcha and the `altwin:left_meta_win` drop that fixed it.
 
+### Audio
+- **[summary:avalir-subwoofer-bass.md](summary:avalir-subwoofer-bass.md)**: Avalir's speakers are a **Logitech Z407** 2.1 set, driven analog from the headphone jack (PulseAudio 15.99.1 is the server, NOT the also-running pipewire). **Read this before any "adjust the bass/tone" request:** there is NO ALSA tone control on the `ALC269VC` codec and no separate subwoofer channel to attenuate, so the applet and `amixer` are both dead ends. The bass control is on the Z407's **wireless dial** (long-press 2 sec, then rotate), which takes 2x AAA, is not rechargeable, and opens by pressing and sliding the back cover. Also records the Clementine EQ band frequencies as the software fallback, and why cheap anti-vibration pads do not work under a 7 lb sub.
+
 ### Sync Maintenance
 - **[syncthing-troubleshooting.md](syncthing-troubleshooting.md)**: Symptom→fix guide for the Syncthing cluster (out-of-sync states, inotify-drop case studies, connectivity, `synudge` helper).
 - **[quin-syncthing-downgrade.md](quin-syncthing-downgrade.md)**: Standalone agent-runnable brief for rolling quin back from Syncthing v2.1.0 to v1.30.0 and disabling auto-upgrade. Hand this to a quin-side session when it's time to realign the cluster.
@@ -571,6 +574,14 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **Avalir subwoofer bass tamed; the control was hardware all along (2026-08-30):**
+  Bass was felt through the structure even when the music was inaudible, and no
+  software layer owns the knob: the ALSA codec, the volume applet, and a
+  subwoofer channel are all dead ends (evidence in the Audio entry above and in
+  the summary; do not re-investigate them). The control is the **Logitech Z407's
+  wireless dial**, which had flat batteries; fixed by replacing them and cutting
+  bass a notch. Sub is on an interim cardboard box; the durable isolation build
+  is captured in `TODO.md`. See `summary:avalir-subwoofer-bass.md`.
 - **`$DATAPRINTERRC` is now set in every interactive tcsh (2026-08-05):** there is
   no `~/.dataprinter` any more. `rc/dataprinter` moved to `conf/dataprinter-1.x`
   and the pre-1.0 format came back as `conf/dataprinter-0.x`; `rc/tcshrc` sets the
