@@ -188,6 +188,10 @@ this only bites when *you* send a shell command.
   our codebase, but more commonly in other repos)
 - **Steve** - CTO (my boss's boss; I also occasionally report to him; he
   *also* codes, but almost never in our codebase)
+- **Omar** - project manager (not technically on our team, but our primary
+  PM: he writes our tickets, scopes out the projects, and owns business
+  testing, which he may do himself or hand off to other businesspeople;
+  either way he is the point of contact for resolving any bugs found)
 
 ## Jira Ticket References
 - **Default Project**: CLASS
