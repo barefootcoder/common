@@ -47,6 +47,16 @@ then
 	nohup ~/local/bin/bulk-charge-mon >/dev/null 2>&1 &
 fi
 
+# Low-battery warning: UPower polls only every 2 minutes, which on 2026-08-31
+# skipped straight from 22% to 10% and left 2m24s of notice before the machine
+# powered off.  This one polls every 20s and warns on minutes-remaining, which
+# is the honest measure on a pack at ~31% health.
+# See aidoc/projects/home-network/summary:haven-aug31-critical-battery-poweroff.md
+if ! kill -0 "$(cat ~/.battery-warn-mon.pid 2>/dev/null)" 2>/dev/null
+then
+	nohup ~/local/bin/battery-warn-mon >/dev/null 2>&1 &
+fi
+
 # Keypad-colon self-heal watcher: reapplies `~/.Xmodmap` within ~5s whenever a
 # keymap recompile (ECOXGEAR AVRCP hotplug, or the still-unidentified silent
 # mechanism) wipes kc91's colon mapping.  Dies on every Haven crash like the
@@ -68,6 +78,14 @@ if grep -q '^LID0.*enabled' /proc/acpi/wakeup
 then
 	echo LID0 | sudo tee /proc/acpi/wakeup >/dev/null
 fi
+
+# Cap the hibernation image at 8 GiB rather than the stock 2/5-of-RAM (24.9 GiB
+# here).  This is a shrink target, not a limit: the kernel frees reclaimable
+# page cache to hit it and simply writes a bigger image if it can't.  The
+# uncapped 2026-08-31 test wrote 24.4 GiB and took ~115 s.  Matters for travel:
+# the machine is still ON and writing during that window, well after the screen
+# goes dark.
+echo 8589934592 | sudo tee /sys/power/image_size >/dev/null
 
 if ( screen -ls ||: ) | grep base
 then

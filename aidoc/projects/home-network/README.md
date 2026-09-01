@@ -147,6 +147,71 @@ was removed, with backups at `/var/tmp/eno1.ifupdown.bak-20260817` and
   preserve reality. Do not "restore" 9000 without changing all three sides (Avalir,
   switch, NAS) and verifying with a DF-bit ping.
 
+### Haven's battery, and the hibernate setup that is load-bearing
+Haven's pack is at **31.2% health** (2997/9600 mAh, 2026-08-31; it was 40.5% in
+May). ~23 Wh effective against a 26 – 28 W draw is **~50 minutes** from full, and
+the gauge over-reports badly below ~25%. Replacement is deliberately deferred, so
+the software has to carry it.
+
+Since 2026-08-31 Haven **hibernates** (hybrid-sleep) on critical battery instead
+of powering off. Four pieces, and **all four must hold** or it silently degrades
+back to `PowerOff` with no error anywhere:
+
+1. `/swapfile`, 32 GiB, in fstab at `pri=100`. **If it is ever recreated, moved,
+   or resized, `resume_offset` changes** and must be recomputed from
+   `filefrag -v /swapfile` and rewritten into `/etc/default/grub`.
+2. `resume=/dev/mapper/vgmint-root resume_offset=72689664` on the kernel cmdline.
+3. `/etc/polkit-1/localauthority/50-local.d/com.ubuntu.enable-hibernate.pkla`,
+   overriding the vendor rule that disables hibernate. **Tracked in the repo** at
+   `local/haven/conf/com.ubuntu.enable-hibernate.pkla`; deployment is a manual
+   `install` (there is no automated /etc deploy in this repo), and the laptop
+   flow in `setup/laptop.setup` carries the step.
+
+   The vendor rule ships in **`policykit-desktop-privileges`** (0.21), which is
+   installed on **all** these machines: Haven, Avalir and Zadash are all Mint
+   21.1/20, so this is a Mint default, not something peculiar to Haven. Haven is
+   simply the only one where the package's file still **exists**: on Avalir and
+   Zadash it has been deleted from its package-owned path. **Prefer the
+   50-local.d override to deleting the vendor file**: deleting works until the
+   next package update or reinstall silently restores it.
+
+   **Trap: `lsb_release -ds` lies on Mint.** On Haven it prints `Ubuntu 22.04`
+   (the Description field carries the upstream release) while on Avalir the same
+   command prints `Linux Mint 21.1`. Read `/etc/lsb-release`
+   (`DISTRIB_DESCRIPTION`) instead; using `lsb_release` to tell these hosts apart
+   produced a wrong conclusion once already.
+4. `CriticalPowerAction=HybridSleep` in `/etc/UPower/UPower.conf`.
+
+**The one-command health check** (do this after any kernel, grub, initramfs, or
+swap change):
+
+```bash
+gdbus call --system --dest org.freedesktop.UPower --object-path /org/freedesktop/UPower \
+    --method org.freedesktop.UPower.GetCriticalAction     # must say HybridSleep, NOT PowerOff
+```
+
+`PowerOff` there means one of the four broke. **UPower never logs this fallback**,
+which is exactly how it went unnoticed from the May 18 travel incident until
+August. `update-initramfs` also emits a "no matching swap device is available"
+warning on every rebuild: that one is cosmetic and expected, see the summary doc.
+
+UPower's warning thresholds are **35/20/12** percent (low/critical/action), raised
+from the stock 20/5/2 because the stock values gave 21 seconds of notice on this
+pack. `local/haven/bin/battery-warn-mon` polls every 20 s on top of that.
+
+**Hibernating looks exactly like a hang: do not interrupt it.** Verified by a
+full round trip 2026-08-31. The screen goes dark (looks like a normal
+power-off), then the machine comes **back on** showing the pre-hibernate desktop
+with the keyboard backlight lit and **completely dead to input**: no cursor, no
+keyboard, no `Ctrl-Alt-F<n>`, no battery-icon update. That is correct behavior,
+not a fault: after taking the snapshot the kernel deliberately brings the
+hardware back up so it can write the image to disk, and userspace stays frozen
+throughout. **The machine is genuinely off only after the SECOND darkening**,
+which matters if you are about to put it in a bag. `termstart` caps
+`/sys/power/image_size` at 8 GiB to keep that window near 30 s instead of ~115 s;
+that is a shrink target, not a limit, so a heavy-memory hibernate still works,
+just slower. Full annotated kernel trace in the summary doc.
+
 ### Password-less sudo on Avalir and Haven
 Both Avalir and Haven are set up for **password-less `sudo`** for the primary
 user: `sudo` runs privileged commands without ever prompting for a password.
@@ -353,6 +418,10 @@ script's bare name.
    [keypad-colon-investigation.md](keypad-colon-investigation.md) -- note a bare
    restart won't heal an already-wiped kc91, so `DISPLAY=:0 xmodmap ~/.Xmodmap`
    first.
+1a. **battery-warn-mon**: termstart auto-restarts it via pidfile check, same as
+   the others. Confirm: `pgrep -af battery-warn-mon`. Warns on minutes-remaining
+   before the pack dies; see the tool entry below and
+   [summary:haven-aug31-critical-battery-poweroff.md](summary:haven-aug31-critical-battery-poweroff.md).
 2. **viv-mon**: termstart auto-restarts it via pidfile check on every session
    start. Confirm it's running: `pgrep -a viv-mon`. The log is at `~/viv-mon.log`
    (NOT `~/local/log/`); previous log at `~/viv-mon.log.prev` (rotated at 50 MB).
@@ -763,7 +832,8 @@ If user asks about EC2 sandbox sync:
 - **Haven Crashes Now on Routine Load** (May 2026): Crash threshold has dropped further — Vivaldi 7.9 launches and even bare `termstart` now trigger silent power-offs without GPU bursts or NoMachine. Pattern points to mainboard component aging (VRMs/decoupling caps). Hardware intervention (battery replacement + CPU/GPU repaste + visual cap inspection) pending. Limp-along: Vivaldi must launch from terminal with `--disable-gpu`; Docker/Insync disabled; CPU governor on powersave; suspend rather than reboot. Same session: Vivaldi 6.1→7.9 upgrade succeeded; CSS modding migrated from `/opt/vivaldi/`-patch style to the official `chrome://flags/#vivaldi-css-mods` + Custom UI Modifications folder approach pointing at `~/common/vivaldi-patch/`. See `summary:vivaldi-7.9-upgrade-and-haven-instability.md`.
 - **Haven Limp-Along Made Persistent** (May 11 2026): Another silent power-off after a 3-day uptime — the longest since May 8, confirming the limp-along config works. Made persistent and idempotent: forensic monitor relocated from lost `/tmp/viv-mon2.sh` to `~/local/bin/viv-mon` with 50 MB log rotation; `termstart` now sets the powersave governor and auto-starts the monitor (gated by pidfile); the touchpad applet got `off`/`on` startup modes and `termstart` passes `off`; `bin/vivaldi-guard` now injects `--disable-gpu` automatically on Haven. Only new software variable since May 8: NoMachine self-updated `8.22.1→9.5.7` on May 9 — flagged for watch, not yet downgrading. See `summary:haven-may11-monitor-relocation-and-mitigation-hardening.md`.
 - **Haven Crash Triggered by Daily Timeshift Snapshot** (May 17 2026; May 23 follow-up: both live-config mitigations failed silently): Silent power-off at 05:00:33 PDT after a 3.5-day uptime. First crash in the May series where post-May-13 viv-mon data + journalctl together identify a *specific* proximate cause: the daily Timeshift snapshot creation fired by the hourly `--check` cron at 05:00:01. Crash signature cleanly rules out thermal (peak tz4 = 61°C), GPU (rc6 *rose* through failure, gfreq returned to 300MHz after a one-sample blip), and user activity (tp=off, load=0.25 just before the trigger). viv-mon's own poll cadence stretched from 264ms to 2.9s over the final 30 seconds — CPU/IO starvation, not thermal. The 02:00/03:00/04:00 lightweight `--check` fires all produced ~1-second bursts and recovered cleanly; 05:00 was where the daily-snapshot logic actually creates a new rsync copy. **Crash analysis still stands. Both live-config mitigations did not.** (a) The `ionice -c3 nice -n 19` wrapper added to `/etc/cron.d/timeshift-hourly` at 13:48 PDT on May 17 was reverted by an unknown actor 12 minutes later (file mtime is 14:00 PDT, byte-identical to the pre-edit backup; user confirms no manual revert; apt-history shows no timeshift package action). (b) The `/etc/timeshift/timeshift.json` exclusion rework that removed `/home/buddy/**` and added 26 targeted excludes is still in place but had **zero effect on snapshot contents** — Timeshift's RSYNC mode has hardcoded `/home/*` and `/root/*` excludes that override the user-supplied list. May 23 audit confirmed the latest snapshot's `/home/buddy/` is an empty directory and total snapshot size is unchanged at ~30 G. The `~/local/` + `~/.claude/` backup gap I claimed had been closed is still open. Neither failure has bitten us because the May 22 RAPL cap (PL1=20W, PL2=27W) covers the original crash risk independently. See `summary:haven-may17-timeshift-snapshot-crash.md` (now includes a "May 23 Follow-Up" section documenting these findings) and project `TODO.md` (three new entries for cron-revert investigation, `~/` inclusion path decision, and dead-exclusion cleanup). Hardware intervention (battery + repaste + cap inspection) remains the pending big lever.
-- **Haven Suspend Drain + s2idle→S3 Fix** (May 18–23 2026): Haven went dead on battery during travel despite having been explicitly suspended before packing. UPower history showed steady 9–12W draw from 11:09 to 14:15 — the system was fully awake the whole time. Root cause: suspend entered `s2idle` at 11:08:54; the user closed the lid 36 seconds later while packing; `LID0` was armed as a wake source, so the lid-close interrupt woke s2idle immediately; MATE's lid-close action is `blank` (deliberately — carrying the laptop between rooms), so nothing re-suspended. Battery (40%-health, ~30Wh effective) drained in ~3h, critical-battery shutdown at 14:15, dead on arrival. Battery health is 40.5% of design capacity (3884/9600 mAh). Fix applied to `local/haven/bin/termstart`: `mem_sleep` forced to `deep` (S3) on session start, and `LID0` toggled disabled (idempotent guard). Also applied live. Both changes committed `67111d8`.
+- **Haven Suspend Drain + s2idle→S3 Fix** (May 18–23 2026): Haven went dead on battery during travel despite having been explicitly suspended before packing. UPower history showed steady 9–12W draw from 11:09 to 14:15 — the system was fully awake the whole time. Root cause: suspend entered `s2idle` at 11:08:54; the user closed the lid 36 seconds later while packing; `LID0` was armed as a wake source, so the lid-close interrupt woke s2idle immediately; MATE's lid-close action is `blank` (deliberately — carrying the laptop between rooms), so nothing re-suspended. Battery (40%-health, ~30Wh effective) drained in ~3h, critical-battery shutdown at 14:15, dead on arrival. Battery health is 40.5% of design capacity (3884/9600 mAh). Fix applied to `local/haven/bin/termstart`: `mem_sleep` forced to `deep` (S3) on session start, and `LID0` toggled disabled (idempotent guard). Also applied live. Both changes committed `67111d8`. **The "critical-battery shutdown" in this entry was itself a bug, diagnosed 2026-08-31**: UPower was set to `HybridSleep` but silently fell back to `PowerOff` because hibernation was impossible (980 MiB swap against 62 GiB RAM, plus Ubuntu's polkit vendor rule disabling hibernate). Fixed then; see `summary:haven-aug31-critical-battery-poweroff.md`.
+- **Haven Critical-Battery Poweroff, and Hibernation Enabled** (Aug 31 2026): Battery ran flat; the machine powered off rather than suspending, and AC restored ~3 seconds into the shutdown could not stop it. Root cause was **two** stacked blockers: no hibernation-capable swap, and `com.ubuntu.desktop.pkla` disabling hibernate by polkit (which is why fixing the swap moved `CanHibernate` from `na` to `no`, not to `yes`). Fixed with **no reboot** by writing `/sys/power/resume{,_offset}` live while staging grub/initramfs for the next boot: 32 GiB `/swapfile` at `pri=100`, `resume_offset=72689664`, plus a `50-local.d` polkit override. `GetCriticalAction` now returns `HybridSleep`. UPower warning thresholds raised 20/5/2 → **35/20/12** (~9 min / 4 min / 2.5 min of real warning instead of 21 seconds), and a new `battery-warn-mon` watcher warns on minutes-remaining every 20 s. Battery health is now **31.2%** (2997/9600 mAh), down from 40.5% in May; replacement deliberately deferred. **Verified the same day by a full hibernate/resume round trip** from the Mint Menu: perfect restore (same desktop, tabs, a paused video still on its frame), proven a true resume rather than a cold boot by an unbroken boot ID and uptime across it. That test also established that **hibernating looks like a hang**: the screen darkens, the machine comes back on showing the frozen desktop and dead to input while it writes the image, then darkens again for real. So `termstart` now caps `/sys/power/image_size` at 8 GiB, shrinking that window from ~115 s to ~30 s. See `summary:haven-aug31-critical-battery-poweroff.md`.
 - **Haven Double Crash + RAPL Bandage + AC-Mode Tracking** (May 22 2026): **Two silent power-offs in 15 minutes** — one at 17:07:23 after a 3 d 19 h uptime (browser-over-NoMachine), and one at 17:21:58, only 34 seconds into the recovery boot during termstart's own self-launching. Both deaths at the same threshold: CPU package power sustained ~30 W with peaks ~38 W, no thermal/GPU/IO component. Two new signals surfaced: (a) Haven has been firing ~18 spurious AC-online udev transitions per day for a week (user's actual plug-cycle rate is ~6/day), with three of them landing in the crash second of crash #1 — points at flaky AC adapter/cable/jack physical path; (b) crash threshold has dropped low enough that a routine boot's own activity crosses it. Three mitigations applied this session: termstart de-burst (~3.6 s of staggering sleeps between parallel launches); RAPL package-power cap (PL1=20W, PL2=27W on `intel-rapl:0`, written idempotently from termstart, vs. stock 200W/61W); new `ac-mode` tool (`common/bin/ac-mode`) with tcsh tab completion (`rc/tcshrc`) for tracking AC-event rate across charging methods (labels: office-ac / office-usb / office-both / den-ac). Initial den-ac measurement: zero AC events in first 10 minutes (vs. 0.75/hr office-ac baseline), too small to conclude but qualitatively favors office-side flakiness. Hardware intervention (battery + repaste + cap inspection) targeted for weekend if possible; RAPL cap is the bandage until then. See `summary:haven-may22-double-crash.md`.
 - **Haven viv-mon Made Functional + NoMachine Profile Captured** (May 13 2026): Another silent power-off (workspace switch onto fullscreen video with NoMachine active). Investigation discovered that `viv-mon`'s `pkg=` and `gpu=` columns had been logging zeros the entire May 11→13 window — RAPL energy counters default to `0400 root` (PLATYPUS / CVE‑2020‑8694 mitigation) and the script silently fell back to 0. Fix: `termstart` now `sudo chmod a+r`s `/sys/class/powercap/intel-rapl*/energy_uj` at boot, and `viv-mon` was rewritten to pick RAPL subdomains by name (Raptor Lake has no GPU-only domain — `gpu=` was always `uncore=`, now renamed accordingly), probe the i915 DRM card path (`card1` because `simpledrm` claimed `card0`), add `gfreq=cur/act` + `rc6=Δms` columns from `/sys/class/drm/card1/`, add a `tp=on/off` touchpad-state column (via `xinput`), and emit a periodic `BROWSERS` snapshot line listing distinct browser profiles by their `--user-data-dir` basenames. Same session: full NoMachine usage profile captured and `xpra shadow` mode assessed as a possible replacement — assessment concludes **defer the swap** (crash data doesn't actually point at NoMachine, crashes happen without it, real root cause is hardware degradation, switching cost is non-trivial); revisit only if the next crash's new viv-mon data implicates the framebuffer-capture path. Open mystery: intermittent ~1-sec truncated audio for weeks, possibly correlated with browser sessions, probably unrelated but logged for future tracking. See `summary:haven-may13-vivmon-fix-and-nomachine-profile.md`.
 - **Graymoor Setup In Progress** (April 2026): New headless server (Debian 13.2) to replace Zadash
@@ -841,6 +911,28 @@ on top of the display load pushed the flaky office-ac adapter over its limit.
 - **Lifecycle**: launched pidfile-guarded from `termstart` (like viv-mon); dies
   on crash, restarted next session. Log: `~/local/log/bulk-charge-mon.log`.
 - Polls every 20 s (bulk charge lasts many minutes, so onset latency <= 20 s).
+
+### battery-warn-mon
+Haven-local watcher (`local/haven/bin/battery-warn-mon`, Perl, core-only) that
+gives real warning before the battery runs out. Built after the 2026-08-31
+poweroff, where UPower's 2-minute poll skipped straight from 22% to 10% and left
+2m24s of total notice.
+
+- **Warns on minutes remaining, not percentage.** On a pack at ~31% health the
+  gauge tracks down to ~25% and then collapses: the last 24% went in 5 minutes
+  (13 s/point) against ~48 s/point higher up. Time-to-empty is computed from
+  `charge_now / current_now` on `/sys/class/power_supply/BAT0`.
+- **Thresholds**: warn at <=20 min, clear above 25 min (hysteresis, because the
+  estimate is noisy as Haven's draw swings ~15 W idle to ~28 W under video).
+- **Notifies**: persistent critical bubble (`expire_timeout 0`) whose countdown
+  **refreshes in place** as minutes tick down, replaced by a transient all-clear
+  on AC. Uses `gdbus` rather than `notify-send` for the same libnotify-0.7.9
+  reason as `bulk-charge-mon`.
+- **Manual check**: `battery-warn-mon status` prints a one-shot snapshot using
+  the same threshold. Log: `~/local/log/battery-warn-mon.log`.
+- **Lifecycle**: pidfile-guarded launch from `termstart`; polls every 20 s.
+- Its `$ACTION_PCT` quotes what UPower will do; **keep it in sync with
+  `PercentageAction` in `/etc/UPower/UPower.conf`** (currently 12).
 
 ### ac-mode
 Tracks Haven's AC charging method against journalctl's `AC: Process` udev

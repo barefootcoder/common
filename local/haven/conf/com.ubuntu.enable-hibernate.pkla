@@ -1,0 +1,39 @@
+# Deploy to: /etc/polkit-1/localauthority/50-local.d/
+#
+# Re-enables hibernation, which Mint disables out of the box.  The
+# policykit-desktop-privileges package (0.21) ships
+# /var/lib/polkit-1/localauthority/10-vendor.d/com.ubuntu.desktop.pkla, whose
+# "Disable hibernate by default" stanzas set ResultActive=no for both the upower
+# and logind hibernate actions.  50-local.d outranks 10-vendor.d, so this file
+# wins without touching the package's own.
+#
+# Why this matters beyond the menu item: UPower's CriticalPowerAction is set to
+# HybridSleep, but UPower checks logind's CanHibernate/CanHybridSleep first and
+# SILENTLY falls back to PowerOff when the answer is no.  Nothing is logged.
+# Check with:
+#
+#   gdbus call --system --dest org.freedesktop.UPower \
+#       --object-path /org/freedesktop/UPower \
+#       --method org.freedesktop.UPower.GetCriticalAction
+#
+# It must answer HybridSleep.  PowerOff means this file (or the swap setup) is
+# not in effect.
+#
+# Do not "simplify" this by deleting the vendor file instead: that path is
+# package-owned, so the next update or reinstall silently puts it back.
+#
+# Haven-only in practice, but nothing here is Haven-specific: any Mint box with
+# a battery that wants hibernate-on-critical needs it.  Note the prerequisite is
+# separate and just as load-bearing: hibernation also needs swap big enough for
+# the image plus resume=/resume_offset= on the kernel cmdline.  Full setup in
+# aidoc/projects/home-network/summary:haven-aug31-critical-battery-poweroff.md
+
+[Re-enable hibernate by default in upower]
+Identity=unix-user:*
+Action=org.freedesktop.upower.hibernate
+ResultActive=yes
+
+[Re-enable hibernate by default in logind]
+Identity=unix-user:*
+Action=org.freedesktop.login1.hibernate;org.freedesktop.login1.handle-hibernate-key;org.freedesktop.login1.hibernate-multiple-sessions;org.freedesktop.login1.hibernate-ignore-inhibit
+ResultActive=yes

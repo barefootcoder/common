@@ -1,5 +1,8 @@
 #! /bin/bash -e
 
+ME=${0##*/}
+LOG=/var/log/fix-swap.log
+
 function show-mem
 {
 	echo "$1"
@@ -8,6 +11,21 @@ function show-mem
 	echo
 }
 
+# One line per run, so we can tell how often this dance is actually needed.
+function log-run
+{
+	local phase="$1"
+	local mem swap
+	mem=$(perl -lne '/^MemAvailable:\s+(\d+)/ and printf "%.1f", $1/1048576' /proc/meminfo)
+	swap=$(perl -lne '
+		$t = $1 if /^SwapTotal:\s+(\d+)/;
+		$f = $1 if /^SwapFree:\s+(\d+)/;
+		END { printf "%.1f/%.1f", ($t - $f)/1048576, $t/1048576 }
+	' /proc/meminfo)
+	echo "$(date +'%Y-%m-%d %H:%M:%S') $phase avail=${mem}G swap_used=${swap}G uptime=$(perl -lne '/^(\d+)/ and printf "%.1fd", $1/86400' /proc/uptime)" >>"$LOG"
+}
+
+log-run BEFORE
 show-mem "BEFORE:"
 
 echo "turning off swap"
@@ -17,9 +35,18 @@ echo
 show-mem "DURING:"
 
 echo "re-enabling swap"
-systemctl restart zram-config.service
+# zram-config is not installed on every host (Haven has none).  Without this
+# guard the `set -e` above aborts the script here and swapon -a never runs,
+# leaving the machine with no swap at all until the next reboot.
+if systemctl cat zram-config.service >/dev/null 2>&1
+then
+	systemctl restart zram-config.service
+else
+	echo "$ME: no zram-config.service on this host; skipping RAMdisk swap"
+fi
 swapon -a
 echo
 
 show-mem "AFTER:"
 swapon -s
+log-run AFTER

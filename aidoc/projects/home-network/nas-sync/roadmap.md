@@ -99,6 +99,12 @@ Low urgency (Haven has 519G free). **All deletes below run through
   `braavos-backup` 2.2G, plus smaller. All flagged deletable-after-review.
 - **Probe:** `du -sb /var/tmp` on Haven below a sane floor (say < 5G).
 - **Reading 2026-06-19:** 73G.
+- **Reading 2026-08-31:** **14G.** `synology-camera` (60G) reclaimed via
+  `bin/nas-reclaim var-tmp-synology-camera`, its first use against a live
+  target; verification passed and was independently corroborated against both
+  Nakama and Haven's live `camera` share. `/var` went 91G to 32G. The four
+  remaining items still have no `nas-reclaim` targets, which is what the rest of
+  P2b now amounts to.
 
 ---
 

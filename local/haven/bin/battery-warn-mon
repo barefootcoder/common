@@ -1,0 +1,205 @@
+#! /usr/bin/perl
+#
+# battery-warn-mon: give real warning before Haven's battery runs out.
+#
+# On 2026-08-31 the box went from a first low-battery bubble at 15:53:55 to a
+# critical-battery power-off at 15:56:19: 2m24s of notice, and only 21 seconds
+# between the "about to suspend" bubble and the shutdown.  UPower polls the
+# battery every two minutes on its own schedule, which that day skipped clean
+# over the 20% mark (22% at 15:51:55, then 10% at 15:53:55), so the first
+# warning that fired was already deep into the danger zone.
+#
+# This watcher polls every 20 seconds and warns on TIME REMAINING rather than
+# percentage, which matters on a pack at ~31% health: the gauge tracks
+# reasonably down to ~25% and then collapses (the last 24% went in 5 minutes,
+# against ~48 s per point higher up).
+#
+# Two modes:
+#   battery-warn-mon          daemon: poll BAT0, notify when time runs short
+#   battery-warn-mon status   one-shot: print time-to-empty right now
+#
+# The warning bubble is PERSISTENT (expire-time 0) and refreshes in place as the
+# minutes count down, so it can't be missed by glancing late.  On AC restore it
+# is replaced in place with a transient all-clear.
+#
+# See aidoc/projects/home-network/summary:haven-aug31-critical-battery-poweroff.md
+#
+# Launched pidfile-guarded from local/haven/bin/termstart, like bulk-charge-mon;
+# dies on a crash/reboot, restarted by the next termstart.  Core Perl only: a
+# bare shebang is fine, no launch-perl / PERL5LIB / CPAN.
+
+use strict;
+use warnings;
+
+my $BAT     = '/sys/class/power_supply/BAT0';
+my $PIDFILE = "$ENV{HOME}/.battery-warn-mon.pid";
+my $LOG     = "$ENV{HOME}/local/log/battery-warn-mon.log";
+my $POLL    = 20;       # seconds between samples
+
+# Hysteresis on minutes-to-empty: warn below ENTER, clear above EXIT.  The gap
+# keeps a reading hovering near the line from flapping the notification, which
+# matters because the estimate is noisy when the load swings (Haven's draw
+# moves between ~15 W idle and ~28 W under video).
+my $ENTER = 20.0;
+my $EXIT  = 25.0;
+
+# What UPower is configured to do when it gets there, quoted in the bubble so
+# the warning says what is actually about to happen.  Keep in sync with
+# PercentageAction in /etc/UPower/UPower.conf.
+my $ACTION_PCT = 12;
+
+# The gdbus Notify call needs the user's session bus; DISPLAY alone isn't
+# enough for a detached process, so point at the standard systemd user bus too.
+my $uid = $<;
+$ENV{DISPLAY}                  = ':0';
+$ENV{DBUS_SESSION_BUS_ADDRESS} ||= "unix:path=/run/user/$uid/bus";
+
+sub rd
+{
+	my ($f) = @_;
+	open my $fh, '<', "$BAT/$f" or return undef;
+	my $v = <$fh>;
+	close $fh;
+	chomp $v if defined $v;
+	return $v;
+}
+
+# Minutes until empty at the present draw, or undef when that is meaningless
+# (on AC, topped off, or the driver reporting no current).  charge_now is in
+# uAh and current_now in uA, so their ratio is hours directly.
+sub minutes_left
+{
+	my ($status) = @_;
+	return undef unless defined $status and $status eq 'Discharging';
+	my $charge = rd('charge_now');
+	my $draw   = rd('current_now');
+	return undef unless $charge and $draw;
+	return ($charge / abs $draw) * 60;
+}
+
+sub watts
+{
+	my $i = rd('current_now');
+	my $v = rd('voltage_now');
+	return 0 unless defined $i and defined $v;
+	return (abs($i) / 1e6) * ($v / 1e6);
+}
+
+# --- manual query mode: `battery-warn-mon status` ------------------------------
+# Uses the same threshold as the daemon, so a manual check always agrees with
+# what the notifications would say.
+if (@ARGV and $ARGV[0] eq 'status')
+{
+	my $status = rd('status')   // '?';
+	my $pct    = rd('capacity') // '?';
+	my $mins   = minutes_left($status);
+	printf "battery=%s%%  status=%s  draw=%.1fW  time-left=%s  warning=%s  (threshold %.0f min)\n",
+			$pct, $status, watts,
+			defined $mins ? sprintf('%.0f min', $mins) : 'n/a',
+			(defined $mins and $mins <= $ENTER) ? 'YES' : 'no',
+			$ENTER;
+	exit 0;
+}
+
+# --- daemon mode ---------------------------------------------------------------
+open my $pf, '>', $PIDFILE or die "$0: cannot write $PIDFILE: $!\n";
+print $pf "$$\n";
+close $pf;
+
+sub logline
+{
+	my ($msg) = @_;
+	my @t = localtime;
+	my $ts = sprintf '%04d-%02d-%02dT%02d:%02d:%02d',
+			$t[5] + 1900, $t[4] + 1, $t[3], $t[2], $t[1], $t[0];
+	if (open my $lf, '>>', $LOG)
+	{
+		print $lf "$ts $msg\n";
+		close $lf;
+	}
+}
+
+# Fire a desktop notification via the D-Bus Notify method and return the
+# server-assigned id (or undef on failure).  gdbus rather than notify-send
+# because Haven's libnotify is 0.7.9, which has neither `--print-id` nor
+# `--replace-id`: see the same note in bulk-charge-mon for the full history.
+# Never let a notify failure kill the poll loop.
+#
+#   notify($urgency, $expire, $replaces, $title, $body)
+#     $urgency : 0 low, 1 normal, 2 critical
+#     $expire  : 0 = never auto-dismiss, or milliseconds to live
+#     $replaces: 0 for a fresh bubble, or a prior id to replace in place
+sub notify
+{
+	my ($urgency, $expire, $replaces, $title, $body) = @_;
+	my $id;
+	if (open my $fh, '-|', 'gdbus', 'call', '--session',
+			'--dest',        'org.freedesktop.Notifications',
+			'--object-path', '/org/freedesktop/Notifications',
+			'--method',      'org.freedesktop.Notifications.Notify',
+			'battery-warn-mon', $replaces, 'battery-low',
+			$title, $body, '[]', "{'urgency': <byte $urgency>}", $expire)
+	{
+		my $out = <$fh>;
+		close $fh;
+		# reply looks like "(uint32 7,)"; anchor on the space so the "32" in
+		# "uint32" can't be mistaken for the id.
+		($id) = $out =~ /uint32\s+(\d+)/ if defined $out;
+	}
+	return $id;
+}
+
+# Title + body for the warning bubble, built from the live readings.  Both the
+# onset and the in-place refreshes use this, so the wording stays in sync and
+# the displayed countdown tracks the drain.
+sub warn_body
+{
+	my ($pct, $mins, $w) = @_;
+	return ('Haven battery running low',
+			sprintf 'About %.0f minutes left (%s%%, drawing ~%.0f W). Plug in now. '
+			      . 'At %d%% the machine hibernates on its own: your session '
+			      . 'survives, but do not count on catching it.',
+					$mins, $pct, $w, $ACTION_PCT);
+}
+
+logline 'START monitoring';
+
+my $warned;         # true once the persistent bubble is up
+my $notif_id;       # its id, so we can replace it in place
+my $shown_mins;     # the countdown currently painted in it
+
+while (1)
+{
+	my $status = rd('status')   // '';
+	my $pct    = rd('capacity') // '?';
+	my $mins   = minutes_left($status);
+
+	if (not $warned and defined $mins and $mins <= $ENTER)
+	{
+		$warned     = 1;
+		$shown_mins = sprintf '%.0f', $mins;
+		logline sprintf 'WARN on  pct=%s%% mins=%.1f draw=%.1fW', $pct, $mins, watts;
+		$notif_id = notify 2, 0, 0, warn_body($pct, $mins, watts);
+	}
+	elsif ($warned and (not defined $mins or $mins > $EXIT))
+	{
+		$warned = 0;
+		logline sprintf 'WARN off pct=%s%% status=%s', $pct, $status;
+		notify 1, 10000, ($notif_id // 0),
+				'Haven battery no longer critical',
+				sprintf 'Battery %s%%, status %s.', $pct, $status;
+		$notif_id = undef;
+	}
+	elsif ($warned and $notif_id and sprintf('%.0f', $mins) ne $shown_mins)
+	{
+		# mate's daemon updates a same-id notification quietly, with no re-pop.
+		my $rid = notify 2, 0, $notif_id, warn_body($pct, $mins, watts);
+		if (defined $rid)
+		{
+			$notif_id   = $rid;
+			$shown_mins = sprintf '%.0f', $mins;
+		}
+	}
+
+	sleep $POLL;
+}

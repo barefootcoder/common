@@ -57,6 +57,30 @@ as buddy:
 	./makeln
 
 
+| LAPTOPS ONLY: re-enable hibernation.  Mint ships
+| policykit-desktop-privileges, which disables hibernate by polkit; UPower then
+| SILENTLY downgrades its CriticalPowerAction from HybridSleep to PowerOff, so a
+| flat battery kills your session instead of saving it.  Nothing is logged when
+| this happens.
+as root:
+	install -o root -g root -m 644 \
+		~buddy/common/local/haven/conf/com.ubuntu.enable-hibernate.pkla \
+		/etc/polkit-1/localauthority/50-local.d/
+	systemctl restart polkit
+| verify (must say 'yes'):
+	gdbus call --system --dest org.freedesktop.login1 \
+		--object-path /org/freedesktop/login1 \
+		--method org.freedesktop.login1.Manager.CanHibernate
+
+| That is only half of hibernation: it also needs swap large enough for the
+| image, plus resume= and resume_offset= on the kernel cmdline.  Full procedure
+| in aidoc/projects/home-network/summary:haven-aug31-critical-battery-poweroff.md
+| Final check once both halves are done, which must answer HybridSleep:
+	gdbus call --system --dest org.freedesktop.UPower \
+		--object-path /org/freedesktop/UPower \
+		--method org.freedesktop.UPower.GetCriticalAction
+
+
 <REBOOT>
 
 

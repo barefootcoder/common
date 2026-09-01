@@ -11,6 +11,19 @@ here, not there.**
 
 ## Outstanding
 
+- **anytime**: **Finish roadmap P2b: Haven's `/var/tmp` is down to 14 G, not the
+  target < 5 G.** The 60 G `synology-camera` chunk was reclaimed 2026-08-31 (see
+  Done below), which took `/var` from 91 G to 32 G. What remains under
+  `/var/tmp`: `avalir-backup` 3.9 G, `sandbox-test` 3.3 G, `nas-backup` 3.3 G,
+  `braavos-backup` 2.2 G, plus smaller. All were flagged "deletable-after-review"
+  in `roadmap.md` back in 2026-06, but **none has a `nas-reclaim` target**, so
+  none has a written verification proving its contents are safe elsewhere. That
+  is the actual work here: decide whether each is genuinely redundant and, if so,
+  add it to `nas-reclaim`'s allowlist with a `verify_*` function rather than
+  deleting by hand. Note `sandbox-test` and `braavos-backup` may be plain cruft
+  rather than data (cf. the existing "both are cruft, not data" entry below).
+  _(added 2026-08-31 after reclaiming the camera staging dir)_
+
 - **anytime (a design question, not a task: we may not be able to fix it, but
   let's not just suffer forever)**: **make Nakama's `/share/homes` survive a
   reboot, or stop depending on it for SSH key auth.** Established 2026-08-27
@@ -478,6 +491,22 @@ reference doc. The follow-ups it surfaced are the items below.
   cosmetic migration artifact, harmless). _(added 2026-06-20)_
 
 ## Done
+
+- ~~2026-08-31~~: **Reclaimed `/var/tmp/synology-camera` on Haven, 60 G.** The
+  first real use of `bin/nas-reclaim` against a live target. Verification passed
+  on its own terms (camera share live on the mesh; Nakama's copy 71639644KB
+  against the staging copy's 62097032KB) and was independently corroborated the
+  same day: Nakama's `/share/CACHEDEV1_DATA/camera` is 69 G with the full
+  2011 – 2026 year set, and Haven's live `/export/camera` Syncthing share is
+  69 G / 10,730 files, a superset of the 60 G / 8,759-file staging copy. Result:
+  `/` free went 151 G to 211 G, `/var` 91 G to 32 G. This was Taaveren migration
+  staging, stale since 2025-02. This directory was briefly mis-flagged in the
+  parent project's TODO as unbacked personal photos, on the reasoning that
+  `rsync-exclude.txt` excludes `/var/tmp/`. That inference was wrong: the
+  exclusion only means the *staging path* is not backed up, not the data, which
+  reaches B2 via the `camera` share. **Check whether content lives elsewhere
+  before calling anything unprotected.**
+  _(added 2026-08-31, completed 2026-08-31)_
 
 - ~~2026-08-12~~: `nakama-share-check`'s cron line is live on Avalir. Confirmed
   2026-08-27: `crontab -l` carries `0 */4 * * *` for it, byte-identical to

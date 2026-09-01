@@ -5,6 +5,44 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-10-01**: **Revisit Haven's 32 GiB `/swapfile` sizing against real data.**
+  systemd only hibernates when `Active(anon)` fits in free swap. At 40 minutes'
+  uptime that was ~5.1 GiB, but Haven routinely runs 30+ day uptimes and the
+  long-uptime high-water mark was never measured, so 32 GiB was a judgement call.
+  `system-monitor` now appends `/var/log/memory-trend.tsv` every 15 minutes
+  (epoch, date, up_days, active_anon_M, anon_pages_M, shmem_M, swap_used_M,
+  swap_total_M, mem_avail_M). By this date there should be a month of curve:
+  check the `active_anon_M` peak. If it is approaching ~28 GiB, grow the
+  swapfile; if it never exceeds ~12 GiB, consider shrinking and giving the disk
+  space back. **Resizing is cheap and needs no reboot**, but `resume_offset`
+  changes and must be recomputed and rewritten into `/etc/default/grub` (see the
+  README's "Haven's battery" section).
+
+  If the image will not fit, systemd simply declines to hibernate, and UPower
+  then falls back to `PowerOff` **silently**: the original bug resurfacing by a
+  different route. Watch for `GetCriticalAction` answering `PowerOff` as the
+  tell.
+
+  The one real hibernate wrote a **24.4 GiB** image, but that was mostly page
+  cache from that session's own disk churn, with `Active(anon)` only ~4.6 GiB;
+  and `termstart` now caps `/sys/power/image_size` at 8 GiB, so future images
+  should track anon memory much more closely. **Judge by `active_anon_M` in the
+  trend file, not by what a past image happened to weigh.** First nine samples
+  (2.3 h, light load) sat flat at 4.5 – 5.2 GiB, which is nowhere near a typical
+  long-uptime figure and should not be read as reassuring on its own. _(added
+  2026-08-31 during the critical-battery poweroff investigation)_
+
+- **anytime**: `root/sbin/event-correlator` is committed to git as mode **100644**
+  and is therefore not executable wherever it gets deployed. This is the exact
+  bug that had `system-monitor` silently dead from 2026-05-14 to 2026-08-31
+  (`system-monitor.service` failing 203/EXEC every 60 s for 3.5 months); that one
+  was fixed 2026-08-31 with `chmod +x` on the repo copy plus a redeploy to
+  `/root/common/sbin/`. `event-correlator` has no systemd unit pointing at it, so
+  nothing is currently failing, but it will not run if anything ever calls it.
+  Worth `chmod +x` plus a check of whether it is supposed to be wired to
+  anything. Cheap, but confirm with the user first: it may be deliberately
+  parked. _(added 2026-08-31 during the critical-battery poweroff investigation)_
+
 - **2026-09-03 (the "Internet UPS" failed to hold; user is investigating this one
   personally, so do NOT go do it: from 2026-09-03 onward, surface it on every
   project load until it is closed)**: There are **two** UPSes in the house, and
@@ -768,6 +806,20 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-08-31~~: **Hibernate round-trip test on Haven: PASSED.** Run from the
+  Mint Menu rather than `systemctl hibernate`, deliberately: the menu acts as the
+  session user, which is the identity the polkit override governs, so it
+  exercises strictly more of the chain. Resume was perfect (same desktop, tabs, a
+  paused video still on its frame, NoMachine reconnecting itself), and it was a
+  true resume rather than a cold boot: one continuous boot ID and unbroken uptime
+  across the hibernation. Hibernating *looks* like a hang (screen darkens,
+  machine comes back on showing the frozen desktop and dead to all input while it
+  writes the image, then darkens again for real), and the image was 24.4 GiB of
+  mostly throwaway page cache, so `termstart` now caps `/sys/power/image_size` at
+  8 GiB. Details in
+  [summary:haven-aug31-critical-battery-poweroff.md](summary:haven-aug31-critical-battery-poweroff.md).
+  _(added 2026-08-31, completed 2026-08-31)_
 
 - ~~2026-08-17~~: Migrated Avalir's `eno1` from legacy ifupdown to NetworkManager,
   so the wired link finally fails over on its own. Motivation was the 2026-08-16

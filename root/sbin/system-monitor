@@ -40,6 +40,27 @@ function run_less_frequent_checks
     run_command "ps -eo %cpu,%mem,cmd --sort=-%cpu | head -n 10"
 }
 
+# Append-only memory trend, for sizing /swapfile against hibernation.  systemd
+# will only hibernate when Active(anon) fits in free swap, so the high-water
+# mark of that figure over a long uptime is the number that decides whether
+# 32 GiB is enough.  Lives OUTSIDE $LOG_DIR: the cleanup below would eat it.
+TREND_FILE=/var/log/memory-trend.tsv
+
+function log_memory_trend
+{
+    [[ -f $TREND_FILE ]] || echo $'epoch\tdate\tup_days\tactive_anon_M\tanon_pages_M\tshmem_M\tswap_used_M\tswap_total_M\tmem_avail_M' >$TREND_FILE
+    perl -e '
+        open my $m, "<", "/proc/meminfo" or exit 1;
+        my %k; while (<$m>) { $k{$1} = $2 if /^(\S+):\s+(\d+)/ }
+        open my $u, "<", "/proc/uptime" or exit 1;
+        my ($up) = <$u> =~ /^(\d+)/;
+        printf "%d\t%s\t%.2f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n",
+            time, scalar(localtime) =~ s/\s+/ /gr, $up / 86400,
+            map { $_ / 1024 } $k{"Active(anon)"}, $k{AnonPages}, $k{Shmem},
+                              $k{SwapTotal} - $k{SwapFree}, $k{SwapTotal}, $k{MemAvailable};
+    ' >>$TREND_FILE || log "Error: Failed to record memory trend"
+}
+
 log "Starting system monitor"
 
 # Increment and read counter
@@ -55,6 +76,7 @@ echo $COUNTER > $COUNTER_FILE
 if [[ $((COUNTER % 15)) -eq 0 ]]
 then
     run_less_frequent_checks
+    log_memory_trend
 fi
 
 # Always collect these metrics
