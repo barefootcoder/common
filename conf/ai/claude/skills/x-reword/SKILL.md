@@ -57,7 +57,8 @@ five invocations.
 ```
 
 That writes `<file>.chunkNN`, one commit block each, and prints their paths.  Loop the pass on a
-chunk until it reports nothing worth cutting for that chunk, then move to the next.  Then:
+chunk until it reports nothing worth cutting for that chunk, to a maximum of five rounds, then
+move to the next.  Then:
 
 ```bash
 ~/.claude/skills/x-reword/scripts/chunk-proposal --join <file>

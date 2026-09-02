@@ -52,26 +52,32 @@ Run this before staging anything.  A coding session of any size produces comment
 in the same over-verbose register as a first-draft commit message, and it needs the same
 correction.  This is not conditional and the user is not asked: it runs.
 
-First a volume check, so a pure-code commit does not pay for a fork that finds nothing:
+Start with the count, which is both the gate and the work list:
 
 ```bash
 ~/.claude/skills/x-audience/scripts/count-new-prose --untracked HEAD -- <your paths>
 ```
 
-No output means there is no new prose at all: go straight to staging.  Any output means
-invoke the `x-audience` skill on the prose in the working diff, then stage.
+No output means there is no new prose at all: go straight to staging.  Otherwise it prints one
+line per file, and **each of those files gets its own invocation of the pass.**  Never hand the
+pass a whole multi-file diff: its attention divides across whatever it is given, so a seven-file
+diff yielded four small cuts over seven sequential rounds and half an hour of wallclock, where
+one file at a time converges in two or three rounds.
 
-**Re-invoke the pass until it reports nothing.**  One pass is one honest look; the skill
-stops as soon as its own answer to "which parts are overkill?" is "nothing", and a fresh
-fork reading the trimmed text often still finds something.  Two or three rounds is normal
-on a session's worth of new comments and docs.
+**Fan the files out concurrently.**  With more than one file to trim, spawn one general-purpose
+agent per file, each looping the pass on its own file and nothing else.  They edit disjoint
+files, so they cannot collide, and wallclock tracks the slowest single file instead of the sum.
 
-**Order matters: the pass edits files, so it must finish before `git add`.**  Trim after
+**Each loop re-invokes until its pass reports nothing, and stops at five rounds either way.**  A
+fresh fork reading trimmed text often still finds something, so one round is never enough; note
+any file that hits the cap and go stage.
+
+**Order matters: the pass edits files, so every loop must finish before `git add`.**  Trim after
 staging and the trimmed text sits unstaged while the untrimmed text gets committed.
 
 Three constraints on how the count is used:
 
-- **It measures how much new prose exists, not whether any of it has been trimmed.**  Trimming lowers the count but never to zero, so a count after a pass looks exactly like one before it.  Never report it to the user as evidence that anything is or is not trimmed, and never use it to decide whether to loop again: only the pass's own report can end the loop.  It is a gate on spawning the first fork and nothing else.
+- **It measures how much new prose exists, not whether any of it has been trimmed.**  Trimming lowers the count but never to zero, so a count after a pass looks exactly like one before it.  Never report it to the user as evidence that anything is or is not trimmed, and never re-run it to decide whether a loop should go again: only the pass's own report ends a loop.
 - **Scope it to your own paths, the same ones you are about to stage.**  Unscoped, it reports every dirty and untracked file in the tree, including other agents' in-flight work, and the pass would then go rewrite it.
 - **There are no exemptions.**  Not for prose you already discussed with the user this session, not for a tree the pass ran against earlier, not for a draft that already looks short.  A previous pass is not evidence about the text as it stands now, and neither is your own confidence in it: the pass judges what is in the file.
 
@@ -153,9 +159,10 @@ After writing the draft and before reflowing, invoke the `x-audience` skill with
 `/tmp/commit-msg.draft` as its target.  It forks, trims the message down to what a
 commit-message reader actually needs, and rewrites the file in place.
 
-**Re-invoke it until it reports nothing worth cutting**, however early that comes.  Each
-invocation is one honest look by a fork that has not seen the previous round's reasoning,
-which is the point: a round grading its own output is the failure this loop exists to avoid.
+**Re-invoke it until it reports nothing worth cutting**, however early that comes, and stop
+at five rounds either way.  Each invocation is one honest look by a fork that has not seen
+the previous round's reasoning, which is the point: a round grading its own output is the
+failure this loop exists to avoid.
 
 **This is where brevity actually gets enforced.**  The guidance under "Body" above sets
 the target; this pass is what hits it, because judging finished text works where trying
