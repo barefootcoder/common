@@ -1,0 +1,101 @@
+#!/usr/bin/perl
+
+# Splits a git-reword-batch proposal into chunks of whole commit blocks, and
+# reassembles them afterwards.  The audience pass judges each message against
+# what its reader already has, and that judgement gets shallower the more
+# messages share one invocation; chunking buys each block a bigger share.
+
+use 5.014;
+use warnings;
+use autodie;
+use File::Basename;
+use File::Glob qw( bsd_glob );
+
+my $ME = basename($0);
+
+my $per_chunk = 1;
+my ($mode, $file);
+
+while (@ARGV)
+{
+    my $arg = shift @ARGV;
+    if    ($arg eq '--split' or $arg eq '--join') { $mode = $arg =~ s/^--//r }
+    elsif ($arg eq '-n')                          { $per_chunk = shift @ARGV }
+    elsif ($arg eq '-h' or $arg eq '--help')      { usage() }
+    elsif ($arg =~ /^-/)                          { die("$ME: unknown option $arg\n") }
+    else                                          { $file = $arg }
+}
+
+sub usage
+{
+    print <<"END";
+usage: $ME --split [-n <blocks>] <proposal>
+       $ME --join <proposal>
+
+--split   write <proposal>.chunkNN, each carrying the `#~` header plus up to
+          <blocks> commit blocks (default: $per_chunk).  Prints one path per line.
+--join    concatenate <proposal>.chunk* back into <proposal>.  Refuses unless
+          the block count still matches, so a dropped block cannot land silently.
+
+Run the audience pass over each chunk, then --join.  A round trip with no chunk
+edited reproduces the proposal byte for byte.
+END
+    exit 0;
+}
+
+$mode and defined $file or usage();
+$per_chunk =~ /^[1-9][0-9]*$/ or die("$ME: -n requires a positive number\n");
+
+# The header is everything before the first block; blocks keep their own
+# trailing blank lines, so concatenation alone rebuilds the file.
+sub read_proposal
+{
+    my ($path) = @_;
+    open(my $fh, '<', $path);
+    local $/;
+    my @block = split(/^(?==== )/m, <$fh>);
+    close($fh);
+    my $header = shift(@block);
+    return ($header, \@block);
+}
+
+if ($mode eq 'split')
+{
+    my ($header, $blocks) = read_proposal($file);
+    @$blocks or die("$ME: $file has no `=== <sha> ===` blocks\n");
+
+    my $n = 0;
+    while (@$blocks)
+    {
+        my @chunk = splice(@$blocks, 0, $per_chunk);
+        my $path  = sprintf('%s.chunk%02d', $file, ++$n);
+        open(my $fh, '>', $path);
+        print $fh $header, @chunk;
+        close($fh);
+        say $path;
+    }
+}
+else
+{
+    my @chunks = bsd_glob("$file.chunk*");
+    @chunks or die("$ME: no $file.chunk* to join\n");
+
+    my (undef, $want) = read_proposal($file);
+    my ($header, @all);
+    for my $chunk (@chunks)
+    {
+        my ($h, $b) = read_proposal($chunk);
+        $header //= $h;
+        push @all, @$b;
+    }
+
+    @all == @$want
+        or die(sprintf("$ME: refusing to join: %d blocks across the chunks, %d in %s\n",
+                       scalar @all, scalar @$want, $file));
+
+    open(my $fh, '>', $file);
+    print $fh $header, @all;
+    close($fh);
+    unlink(@chunks);
+    say "joined " . scalar(@chunks) . " chunks into $file (" . scalar(@all) . " blocks)";
+}

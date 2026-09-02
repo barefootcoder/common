@@ -1,7 +1,7 @@
 ---
 name: x-reword
 description: Revise the messages of already-made, unpushed commits.  Invoke when the user wants to fix, trim, or reword commit messages before a push (typically ahead of `vp1`/`vc push-some`), or says something like "clean up those commit messages" or "these are too verbose".  Handles the OLDEST unpushed commits, since those are the ones that get pushed first.  Do NOT invoke to write a message for a commit that has not been made yet: that is `/x-commit`.
-allowed-tools: Bash(bin/git-reword-batch *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, AskUserQuestion
+allowed-tools: Bash(bin/git-reword-batch *), Bash(~/.claude/skills/x-reword/scripts/chunk-proposal *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, AskUserQuestion
 ---
 
 # Reword Unpushed Commits
@@ -39,11 +39,47 @@ messages is verbosity, so bias toward cutting.  Apply `/x-commit`'s message rule
 mood, uncapitalised subject, no trailing period, a body only for the non-obvious *why*, ASCII
 with em-dashes closed up, and the AI-attribution block left exactly as it is.
 
-**Then invoke `/x-audience` on your drafts** before showing the user anything: it is much cheaper
-to cut before review than after.
-
 Leave a block completely alone when its message is already fine.  The script compares old to new
 and only rewrites what actually changed, so an untouched block costs nothing.
+
+**Then run `/x-audience` over the drafts, in chunks, until it reports nothing worth cutting**,
+before showing the user anything: cutting before review is far cheaper than cutting after.
+
+Chunk first, one commit per invocation.  The pass judges each message against what its reader
+already has, and that judgement gets shallower the more messages share one invocation.  Measured
+against the same 44-commit batch: all at once removed a quarter of the body prose and never
+reported itself finished, eight at a time removed about 45%, one at a time removed half and
+converged on its own.  A typical batch is three to five commits, so this is usually three to
+five invocations.
+
+```bash
+~/.claude/skills/x-reword/scripts/chunk-proposal --split <file>
+```
+
+That writes `<file>.chunkNN`, one commit block each, and prints their paths.  Loop the pass on a
+chunk until it reports nothing worth cutting for that chunk, then move to the next.  Then:
+
+```bash
+~/.claude/skills/x-reword/scripts/chunk-proposal --join <file>
+```
+
+`--join` refuses unless the block count still matches, so a dropped block cannot land silently,
+and a round trip with no chunk edited reproduces the file byte for byte.
+
+On a batch big enough that serial chunks would drag (a month's worth, forty-odd commits), run
+them concurrently: spawn one general-purpose agent per chunk, each driving its own loop.  Do NOT
+raise `-n` to make chunks bigger instead.  Chunk size is the thing that degrades the result;
+agent count is not.
+
+Pass each chunk's path explicitly: the fork has no conversation to search, so a vague target
+finds nothing.  Each invocation is a fresh fork reading its chunk as it now stands, and it works
+out for itself what the reader of each message already has, since the sha sits in every block
+header and `git show` is a command it can run.
+
+**Tell the fork nothing about how you drafted.**  Not that you applied `/x-commit`'s rules, not
+that you already biased toward cutting, not that the drafts are tight.  A caller vouching for its
+own text is the one thing reliably able to talk this pass into a no-op, and a no-op on a first
+draft is how a batch of 44 messages reaches the user untrimmed.
 
 ## Step 3: Show the user, and let them edit
 

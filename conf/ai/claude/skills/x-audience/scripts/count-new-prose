@@ -1,12 +1,12 @@
 #!/usr/bin/perl
 
-# Census of prose (comments, POD, doc-file text) among the ADDED lines of a
-# diff.  Answers one question for a caller: is there enough new prose here to be
-# worth an audience pass?  Prints nothing when the answer is no, so a caller can
-# treat "any output at all" as the signal.
+# Counts prose (comments, POD, doc-file text) among the ADDED lines of a diff.
+# Answers one question for a caller: is there any new prose here at all, and so
+# is an audience pass worth spawning?  Prints nothing when there is none, so a
+# caller can treat "any output at all" as the signal to run the pass.
 #
 # It counts volume, NOT whether anything has been trimmed: trimming lowers the
-# count but never to zero, so a census after a pass looks like one before it.
+# count but never to zero, so a count after a pass looks like one before it.
 
 use 5.014;
 use warnings;
@@ -14,7 +14,7 @@ use File::Basename;
 
 my $ME = basename($0);
 
-my $threshold = 5;
+my $threshold = 1;
 my $untracked = 0;
 my @git_args;
 
@@ -49,17 +49,18 @@ sub usage
 usage: $ME [--threshold N] [--untracked] [git-diff-args ...]
 
 Counts added comment / POD / doc-file lines in a diff and prints a per-file
-census.  Prints nothing (exit 0) when the total is below N, so "no output"
-means "not worth an audience pass".
+breakdown.  Prints nothing (exit 0) when the total is below N, so "no output"
+means "no new prose, do not bother with an audience pass".
 
-    --threshold N   minimum total prose lines before anything is printed (default: $threshold)
+    --threshold N   minimum total prose lines before anything is printed (default: $threshold,
+                    i.e. print unless there is no new prose whatsoever)
     --untracked     also count untracked files whole, as if every line were added.
                     Pass this whenever the pending work may include new files:
                     `git diff` cannot see them, and a brand-new module is
                     exactly the case with the most new prose in it.
 
 Remaining arguments go to `git diff` verbatim; the default is `--cached`.
-In a shared tree, scope the census with `-- <paths>` to your own work; a
+In a shared tree, scope the count with `-- <paths>` to your own work; a
 pathspec is honored for untracked files too.  `--untracked` is meaningful
 only against a working-tree diff, never a historical rev range.
 END
@@ -154,7 +155,7 @@ sub prose_kind
     {
         # POD state is approximate: a diff shows added lines only, so an added
         # =head1 whose =cut lives outside the hunk leaves the block open.  Fine
-        # for a census; every line it over-claims is still prose-adjacent.
+        # for a volume count; every line it over-claims is still prose-adjacent.
         return do { $state->{pod} = 0; 'POD' } if $line =~ /^=cut\b/;
         return do { $state->{pod} = 1; 'POD' } if $line =~ /^=[a-zA-Z]\w*/;
         return 'POD'      if $state->{pod};
@@ -229,7 +230,7 @@ close($diff);
 if ($untracked)
 {
     # Forward the caller's pathspec: `git diff` honors it, so `ls-files` must
-    # too, or --untracked silently widens the census to the whole repo.
+    # too, or --untracked silently widens the count to the whole repo.
     my @pathspec;
     for my $i (0 .. $#git_args)
     {

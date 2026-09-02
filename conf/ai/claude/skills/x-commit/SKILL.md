@@ -55,21 +55,25 @@ correction.  This is not conditional and the user is not asked: it runs.
 First a volume check, so a pure-code commit does not pay for a fork that finds nothing:
 
 ```bash
-~/.claude/skills/x-audience/scripts/diff-prose-census --untracked HEAD -- <your paths>
+~/.claude/skills/x-audience/scripts/count-new-prose --untracked HEAD -- <your paths>
 ```
 
-No output means no meaningful new prose: go straight to staging.  Otherwise invoke the
-`x-audience` skill on the prose in the working diff, then stage.
+No output means there is no new prose at all: go straight to staging.  Any output means
+invoke the `x-audience` skill on the prose in the working diff, then stage.
+
+**Re-invoke the pass until it reports nothing.**  One pass is one honest look; the skill
+stops as soon as its own answer to "which parts are overkill?" is "nothing", and a fresh
+fork reading the trimmed text often still finds something.  Two or three rounds is normal
+on a session's worth of new comments and docs.
 
 **Order matters: the pass edits files, so it must finish before `git add`.**  Trim after
 staging and the trimmed text sits unstaged while the untrimmed text gets committed.
 
-Four constraints on how the census is used:
+Three constraints on how the count is used:
 
-- **It measures how much new prose exists, not whether any of it has been trimmed.**  Trimming lowers the count but never to zero, so a census after a pass looks exactly like a census before one.  Never report it to the user as evidence that anything is or is not trimmed; it is a gate on spawning the fork and nothing else.
-- **Skip the pass if it already ran against this working tree earlier in the session.**  You know whether it ran; the census does not.
+- **It measures how much new prose exists, not whether any of it has been trimmed.**  Trimming lowers the count but never to zero, so a count after a pass looks exactly like one before it.  Never report it to the user as evidence that anything is or is not trimmed, and never use it to decide whether to loop again: only the pass's own report can end the loop.  It is a gate on spawning the first fork and nothing else.
 - **Scope it to your own paths, the same ones you are about to stage.**  Unscoped, it reports every dirty and untracked file in the tree, including other agents' in-flight work, and the pass would then go rewrite it.
-- **Skip prose the user already reviewed with you this session.**  A draft the human has read and approved is not a first draft, and silently recompressing agreed wording as a side effect of committing is not this pass's job.  This exempts reviewed text only, never prose you wrote unattended.
+- **There are no exemptions.**  Not for prose you already discussed with the user this session, not for a tree the pass ran against earlier, not for a draft that already looks short.  A previous pass is not evidence about the text as it stands now, and neither is your own confidence in it: the pass judges what is in the file.
 
 ## Commit Message Format
 
@@ -98,7 +102,7 @@ A body goes between the subject and the attribution block, but only when warrant
 - **The body is for the non-obvious *why*, not the *what*.**  Do not redescribe what changed—the diff does that.  Use the body only for a constraint that forced the approach, a bug being worked around, an alternative tried and abandoned, a non-obvious interaction with other code, or similar.  If the *why* is plain from the subject, omit the body entirely.
 - **Keep it short.**  When a body is warranted, one or two sentences is almost always enough.  A multi-line body for a small diff is a sign you are recapping rather than explaining.  Resist the urge to summarize what you just did; trust the reader.
 - **Do not hand-wrap.**  Write each paragraph and each bullet as a single, unwrapped physical line, with two spaces between sentences.  The skill reflows the whole message to 95 columns mechanically before committing (see "Producing the Commit" below), so manual line breaks only get in the way—and a sentence break that lands at a manual wrap would lose its double space.
-- Use `-` bullet points only when genuinely listing distinct items—multiple conceptually-distinct tweaks count, even within one cohesive change set (an intent-framed subject with a few bullets enumerating the pieces is often the right shape for these).  Do not bullet-itemize ordinary work just to add structure—running prose is fine and usually shorter.
+- Use `-` bullet points when you are genuinely listing distinct items; several conceptually-distinct tweaks within one change set qualify.  The test is never the format—a list is frequently easier to read than the same content as prose, and turning one into a paragraph is not an improvement.  The test is whether each item carries something the diff does not already show.  An item that names a file or area and reports what was done to it ("`foo.pm`: updated the POD") is inventory, and the reader holding the diff learns nothing from it: delete that item.
 - Use backticks liberally for inline code formatting (GitHub renders these in commit messages).  Backtick the following:
   - Commands: `git`, `npm`, `sed` (even common ones like `bash` when referring to typing/running something)
   - Code snippets and keywords: `@ARGV`, `if`, `while`, `use strict`
@@ -121,7 +125,7 @@ A body goes between the subject and the attribution block, but only when warrant
     | head -1
   ```
   The `attributionSkill != "x-commit"` filter excludes turns spent inside `/x-commit` itself, so the result is the model of the most recent turn that did substantive work (e.g. `claude-opus-4-8`).  From the ID, derive the family/version for the human-readable half—e.g. `claude-opus-4-8` → "Claude Opus 4.8", `claude-sonnet-4-6` → "Claude Sonnet 4.6", `claude-haiku-4-5-20251001` → "Claude Haiku 4.5".  Final line format: `-   model: Claude Opus 4.8 - claude-opus-4-8`.
-- **A mismatch between the transcript result and the system-prompt "You are powered by…" line is EXPECTED—it is the whole reason for this probe, not a discrepancy to investigate.**  When the probe returns a model, treat it as authoritative and proceed silently: do not re-probe, count turns per model, or pause to reconcile the two.  The system prompt matters only as the empty-probe fallback below.
+- **A mismatch between the transcript result and the system-prompt "You are powered by..." line is EXPECTED—it is the whole reason for this probe, not a discrepancy to investigate.**  When the probe returns a model, treat it as authoritative and proceed silently: do not re-probe, count turns per model, or pause to reconcile the two.  The system prompt matters only as the empty-probe fallback below.
 - If the transcript probe returns nothing, fall back to the system-prompt line, but flag the uncertainty to the user before committing.  Most common cause: `/x-commit` is the first skill invoked in a brand-new session and there is no prior non-commit turn yet.
 - Do NOT add any additional AI attribution beyond the template (no extra "Co-Authored-By", "[Created by AI]", or similar lines).
 
@@ -149,10 +153,20 @@ After writing the draft and before reflowing, invoke the `x-audience` skill with
 `/tmp/commit-msg.draft` as its target.  It forks, trims the message down to what a
 commit-message reader actually needs, and rewrites the file in place.
 
+**Re-invoke it until it reports nothing worth cutting**, however early that comes.  Each
+invocation is one honest look by a fork that has not seen the previous round's reasoning,
+which is the point: a round grading its own output is the failure this loop exists to avoid.
+
 **This is where brevity actually gets enforced.**  The guidance under "Body" above sets
 the target; this pass is what hits it, because judging finished text works where trying
 to be terse while composing does not.  Do not skip it because the draft already looks
-short.
+short, and do not tell the fork how carefully you drafted: a caller vouching for its own
+text is exactly what talks the pass out of looking.  Hand it the file and the audience,
+nothing more.
+
+The pass reads the diff itself to judge what the message restates, so run it from the
+repo and leave the work unstaged or staged as it lies: it uses `git diff` and
+`git diff --cached`.
 
 `x-audience` is required to carry the attribution block through verbatim and to leave the
 body's physical lines unwrapped, so the reflow below still works on its output.  If the
