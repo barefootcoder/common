@@ -14,6 +14,9 @@
 # reasonably down to ~25% and then collapses (the last 24% went in 5 minutes,
 # against ~48 s per point higher up).
 #
+# Field-checked 2026-09-01: the estimate runs ~1.3 minutes optimistic (19.7
+# predicted at 21%, ~21 actual).
+#
 # Two modes:
 #   battery-warn-mon          daemon: poll BAT0, notify when time runs short
 #   battery-warn-mon status   one-shot: print time-to-empty right now

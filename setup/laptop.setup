@@ -72,6 +72,19 @@ as root:
 		--object-path /org/freedesktop/login1 \
 		--method org.freedesktop.login1.Manager.CanHibernate
 
+| Battery thresholds.  /etc/UPower/UPower.conf is a dpkg conffile with no
+| conf.d drop-in, so an upower upgrade may prompt to replace it.
+as root:
+	sed -i -e 's/^PercentageLow=.*/PercentageLow=35/' \
+	       -e 's/^PercentageCritical=.*/PercentageCritical=20/' \
+	       -e 's/^PercentageAction=.*/PercentageAction=12/' \
+	       /etc/UPower/UPower.conf
+	systemctl restart upower
+
+| Also stand mate-power-manager down, so it does not race UPower and sleep the
+| machine twice (`makeln` does this via local/<host>/dconf-load-custom-overrides):
+	gsettings set org.mate.power-manager action-critical-battery nothing
+
 | That is only half of hibernation: it also needs swap large enough for the
 | image, plus resume= and resume_offset= on the kernel cmdline.  Full procedure
 | in aidoc/projects/home-network/summary:haven-aug31-critical-battery-poweroff.md

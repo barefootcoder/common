@@ -9,11 +9,12 @@
 # instead of the GUI for these settings.
 #
 # Per-host overrides:  if a `local/<hostname>/dconf-load-custom-overrides`
-# script exists, it is sourced after the common settings load (giving each
-# machine a chance to redefine or extend anything).  For example, the
-# Ctrl-Shift-Up/Down shortcuts that drive the Haven<->Avalir NoMachine
-# switching live in the per-host override (they make no sense on Avalir
-# unless Avalir is connecting back to Haven).
+# script exists, it is run after the common settings load (giving each machine
+# a chance to redefine or extend anything).
+#
+# The desktop-switching shortcuts below (custom13/custom14) are NOT candidates:
+# `show-desktop`'s symbolic WORK/HOME target already resolves per host.  See
+# aidoc/projects/home-network/desktop-switching-shortcuts.md
 #
 # Designed to be idempotent and fast enough to run on every shell startup.
 

@@ -1,0 +1,13 @@
+#! /bin/bash
+#
+# dconf-load-custom-overrides (Haven): host-specific desktop settings, run by
+# setup/dconf-load-custom after the common settings load.
+
+set -e
+
+ME=${0##*/}
+
+# UPower and mate-power-manager both act at UPower's ACTION warning level and
+# do not coordinate, so any other value here sleeps the machine twice.  Do NOT
+# "fix" that by matching UPower's action.
+dconf write /org/mate/power-manager/action-critical-battery "'nothing'"

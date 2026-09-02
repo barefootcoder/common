@@ -1,8 +1,10 @@
 # Haven, 2026-08-31: critical battery powered off instead of suspending
 
-**Status: RESOLVED and verified by a full hibernate/resume round trip the same
-day.** One open follow-up: confirm the 32 GiB swapfile is still big enough once
-Haven has run a typical long uptime (see "Still to do").
+**Status: RESOLVED, verified by a manual round trip on 2026-08-31 and then by
+the automatic path firing unattended on 2026-09-01** (see "Field test"). That
+field test also caught and fixed a self-inflicted double-sleep regression. One
+open follow-up: confirm the 32 GiB swapfile is still big enough once Haven has
+run a typical long uptime (see "Still to do").
 
 Haven ran its battery flat and powered off. The user saw the "battery critically
 low" bubble, plugged in AC within a second or two of the shutdown starting, and
@@ -136,8 +138,10 @@ can only ever follow a boot, and the next boot already has the config.
 **Warning thresholds.** `/etc/UPower/UPower.conf`: `PercentageLow` 20 → **35**,
 `PercentageCritical` 5 → **20**, `PercentageAction` 2 → **12**. On this pack that
 is roughly 9 min / 4 min / 2.5 min of real warning rather than 21 seconds. MATE's
-`action-critical-battery` set to `'hibernate'` so it agrees with UPower rather
-than racing it with a plain suspend.
+`action-critical-battery` was also set from `'suspend'` to `'hibernate'` here, on
+the theory that making the two daemons agree would settle the race. **That was
+wrong and was reverted on 2026-09-01**: they both still act. See the field test
+below.
 
 **`battery-warn-mon`** (`local/haven/bin/battery-warn-mon`, Perl, core-only,
 modeled on `bulk-charge-mon`): polls every 20 s and warns on **minutes
@@ -245,7 +249,8 @@ reason to drop any of it.
 
 `local/haven/bin/termstart` now sets `/sys/power/image_size` to **8 GiB**
 (8589934592), idempotently, next to the RAPL cap. Expected effect: image ~6 – 8
-GiB and hibernate ~30 s rather than ~115 s.
+GiB and hibernate ~30 s rather than ~115 s. **Measured next day: ~62 s, not ~30.**
+See the field test below for why the estimate was optimistic.
 
 **This is a shrink target, not a limit.** If unfreeable memory exceeds it the
 kernel writes a bigger image and takes longer; it does not fail and does not
@@ -256,6 +261,75 @@ likelier to fit. (That behavior is from the kernel's
 was not verified locally. The local evidence is consistent: the run above
 targeted `image_size` and landed just under it.)
 
+## Field test, 2026-09-01: the automatic path fired, and it double-slept
+
+```
+17:13:08  AC unplugged
+18:21:09  battery-warn-mon: WARN on  pct=21%  mins=19.7  draw=14.5W
+18:29:39  12%  = PercentageAction
+18:29:59  systemd-sleep: Entering sleep state 'hybrid-sleep'   <- NOT PowerOff
+          PM: hibernation: Allocated 8181952 kbytes in 48.44 seconds (168.90 MB/s)
+          PM: hibernation: Need to copy 1972237 pages          <- 7.5 GiB
+          PM: hibernation: Wrote 7364980 kbytes in 11.84 seconds (622.04 MB/s)
+          ACPI: PM: Preparing to enter system sleep state S3   <- the "hybrid" half
+18:31:19  systemd-logind: Power key pressed
+          ACPI: PM: Waking up from system sleep state S3       <- resumed from RAM
+18:31:21  systemd-sleep: Entering sleep state 'hibernate'      <- SECOND sleep, S4
+18:32:54  back up, this time a real resume from the disk image (LUKS prompt)
+```
+
+**`battery-warn-mon` validated in the field.** It predicted 19.7 minutes at
+18:21:09; the pack reached the 12% action threshold 8.5 minutes later and would
+have hit zero at about 21 minutes, so the estimate was off by ~1.3 minutes.
+
+**`image_size` measured, and the Aug 31 estimate of ~30 s was wrong:**
+
+| | Aug 31 (24.9 GiB cap) | Sep 1 (8 GiB cap) |
+|---|---|---|
+| preallocation | 19.72 s | **48.44 s** |
+| image | 24.4 GiB | 7.5 GiB |
+| write | ~75 s (observed) | **11.84 s** (kernel-measured) |
+| total | ~115 s | **~62 s** |
+
+The write collapsed as predicted; what was missed is that **preallocation nearly
+tripled**, because the kernel now has to genuinely reclaim memory rather than
+just claim free pages (throughput fell 1305 to 169 MB/s). Corroborating detail:
+the *second* sleep that night preallocated the same ~8 GiB in only 7.10 s, since
+memory was already shrunk, which confirms the 48 s is one-time reclaim cost and
+not a per-hibernate tax.
+
+### The double sleep, and the fix
+
+Two sleeps fired, with two different verbs: `hybrid-sleep` then plain
+`hibernate`. That is the **UPower/mate-power-manager race**: both act at
+UPower's ACTION warning level and they do not coordinate. UPower (holding
+`CriticalPowerAction=HybridSleep`) went first; MATE's own action timer survived
+the first sleep and completed on resume, taking the machine down again **two
+seconds** after the power button woke it, for a further 93 seconds.
+
+**This was a self-inflicted regression.** On Aug 31 the race was noticed and
+"fixed" by setting MATE's `action-critical-battery` from `suspend` to
+`hibernate` so the two would *agree*. Agreeing on the verb does nothing: they
+still both act. **Set it to `nothing` and let UPower own the action alone**,
+which is now done, in `local/haven/dconf-load-custom-overrides`.
+
+The cost of the bug was exactly the benefit hybrid-sleep exists to provide: the
+S3 wake needed **no LUKS passphrase**, and the second sleep threw that away and
+forced a real resume-from-hibernation with a passphrase prompt.
+
+(Confidence: strong but circumstantial. logind does not log which client
+requested a sleep, so the attribution rests on the verb split matching the two
+daemons' configured actions exactly, with nothing else on the box set to
+`hibernate`.)
+
+### Where the settings live now
+
+`/etc/UPower/UPower.conf`'s thresholds (35/20/12) are recorded in
+`setup/laptop.setup` as an in-place `sed`, **not** as a tracked file: it is a
+dpkg conffile with no conf.d drop-in. So an upgrade may prompt to replace the
+file; `setup/laptop.setup` is then the record of what to put back, and
+`GetCriticalAction` is the check that says whether it matters.
+
 ## Still to do
 
 - **Revisit the 32 GiB sizing.** systemd only hibernates when `Active(anon)` fits
@@ -264,3 +338,10 @@ targeted `image_size` and landed just under it.)
   `/var/log/memory-trend.tsv` every 15 minutes. Resizing a swapfile is cheap
   (swapoff, resize, `mkswap`, recompute `resume_offset`, update grub, swapon),
   so this is a data-driven revisit, not a decision that had to be right today.
+
+  **Judge by FREE swap, not total.** Capping `image_size` makes the kernel
+  reclaim by evicting anon pages, so a hibernate now leaves residual swap in
+  use: 3.7 GiB after the 2026-09-01 cycle. Those pages are dormant, not
+  pressure (PSI memory `some` and `full` both 0.00 across avg10/60/300, 56 GiB
+  available), but they do consume swap the *next* image has to fit around.
+  Headroom is currently enormous (29.3 GiB free against a 7.5 GiB image).

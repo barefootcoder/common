@@ -5,18 +5,44 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime (next time Haven's battery runs flat, which is happening often)**:
+  **Confirm the double-sleep fix held.** On 2026-09-01 a critical battery slept
+  Haven **twice**: UPower ran `hybrid-sleep`, then mate-power-manager hibernated
+  the box again on resume. Fixed by setting MATE's `action-critical-battery` to
+  `nothing` (`local/haven/dconf-load-custom-overrides`), so UPower acts alone.
+  What success looks like:
+
+      journalctl -b 0 -k --grep 'hibernation entry'
+
+  should show exactly **one** entry per flat battery, and the wake from the
+  power button should be instant with **no LUKS passphrase** (hybrid-sleep
+  resumes from RAM; the disk image is only insurance). A passphrase prompt means
+  something slept a second time and dropped the S3 state. If so, the next
+  suspects are `org.mate.power-manager` `action-low-ups` / `action-critical-ups`,
+  and the `handle-*-key` logind settings. _(added 2026-09-01 after the field
+  test)_
+
 - **2026-10-01**: **Revisit Haven's 32 GiB `/swapfile` sizing against real data.**
   systemd only hibernates when `Active(anon)` fits in free swap. At 40 minutes'
   uptime that was ~5.1 GiB, but Haven routinely runs 30+ day uptimes and the
   long-uptime high-water mark was never measured, so 32 GiB was a judgement call.
   `system-monitor` now appends `/var/log/memory-trend.tsv` every 15 minutes
   (epoch, date, up_days, active_anon_M, anon_pages_M, shmem_M, swap_used_M,
-  swap_total_M, mem_avail_M). By this date there should be a month of curve:
-  check the `active_anon_M` peak. If it is approaching ~28 GiB, grow the
-  swapfile; if it never exceeds ~12 GiB, consider shrinking and giving the disk
-  space back. **Resizing is cheap and needs no reboot**, but `resume_offset`
-  changes and must be recomputed and rewritten into `/etc/default/grub` (see the
-  README's "Haven's battery" section).
+  swap_total_M, mem_avail_M).
+
+  **Judge headroom by FREE swap.** Since `image_size` was capped at 8 GiB,
+  hibernating makes the kernel reclaim by evicting anon pages, so every
+  hibernate leaves residual swap in use: 3.7 GiB after the 2026-09-01 cycle.
+  A non-zero `swap_used_M` after a hibernate is expected and is NOT evidence of
+  memory trouble, but it does consume swap the next image must fit around.
+  Headroom is currently vast: 29.3 GiB free against a measured 7.5 GiB image.
+
+  By this date there should be a month of curve: check the `active_anon_M` peak.
+  If it is approaching ~28 GiB, grow the swapfile; if it never exceeds ~12 GiB,
+  consider shrinking and giving the disk space back. **Resizing is cheap and
+  needs no reboot**, but `resume_offset` changes and must be recomputed and
+  rewritten into `/etc/default/grub` (see the README's "Haven's battery"
+  section).
 
   If the image will not fit, systemd simply declines to hibernate, and UPower
   then falls back to `PowerOff` **silently**: the original bug resurfacing by a
