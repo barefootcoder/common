@@ -1,0 +1,118 @@
+#! /bin/bash
+
+# jira-accomplishments: emits the ticket data the /x-perf-eval skill categorizes.
+#
+# The list endpoint does NOT return logged hours, so each ticket's `timespent`
+# needs its own per-ticket view.
+
+ME=$(basename "$0")
+HERE=$(dirname "$(readlink -f "$0")")          # resolve through the skill symlink
+
+: ${PERF_EVAL_DIR:="$HOME/work/perf-eval"}
+CACHE_DIR="$PERF_EVAL_DIR/.cache"
+
+# Custom field, per ~/.config/.jira/.config.yml
+DEV_OWNER_FIELD='Development Owner'             # == customfield_10157
+JOBS=8                                          # parallel per-ticket fetches
+
+noaction=
+refresh=
+
+usage()
+{
+	cat <<-EOF
+	usage: $ME [--noaction] [--refresh] [start-date] [end-date]
+
+	Emit (as JSON) the Done tickets where I am the Development Owner, resolved
+	within the given window, including logged hours.
+
+	  --noaction   print the JQL and planned actions; make no Jira calls
+	  --refresh    ignore any cached result and re-fetch from Jira
+
+	  start-date   window start (YYYY-MM-DD); default: June 1 of last year
+	  end-date     window end   (YYYY-MM-DD); default: today
+
+	Output is a JSON array of objects: key, type, summary, status,
+	resolved (date), hours (logged; null if none), parent (epic/parent key
+	or null), labels (array).  The same JSON is cached to
+	$CACHE_DIR/tickets-<start>_<end>.json
+	EOF
+}
+
+# --- option parsing ------------------------------------------------------------
+while [ $# -gt 0 ]
+do
+	case "$1" in
+		--noaction|-n)  noaction=1   ; shift ;;
+		--refresh)      refresh=1    ; shift ;;
+		-h|--help)      usage        ; exit 0 ;;
+		--)             shift        ; break ;;
+		-*)             echo "$ME: unknown option '$1'" >&2; usage >&2; exit 2 ;;
+		*)              break ;;
+	esac
+done
+
+this_year=$(date +%Y)
+start=${1:-"$((this_year - 1))-06-01"}
+end=${2:-$(date +%F)}
+
+jql="\"$DEV_OWNER_FIELD\" = currentUser() AND statusCategory = Done"
+jql="$jql AND resolutiondate >= \"$start\" AND resolutiondate <= \"$end\""
+
+cache_file="$CACHE_DIR/tickets-${start}_${end}.json"
+
+if [ -n "$noaction" ]
+then
+	echo "$ME: would query Jira with JQL:" >&2
+	echo "  $jql" >&2
+	echo "$ME: would cache results to: $cache_file" >&2
+	exit 0
+fi
+
+if [ -z "$refresh" ] && [ -s "$cache_file" ]
+then
+	echo "$ME: using cached results ($cache_file); pass --refresh to re-fetch" >&2
+	cat "$cache_file"
+	exit 0
+fi
+
+command -v jira >/dev/null 2>&1 || { echo "$ME: 'jira' CLI not found in PATH" >&2; exit 1; }
+
+# --- gather candidate keys (the CLI caps a single page at 100) ------------------
+echo "$ME: querying Jira for Done tickets, $start .. $end ..." >&2
+keys=$(
+	from=0
+	while :
+	do
+		page=$(jira issue list -q "$jql" --raw --paginate ${from}:100 2>/dev/null \
+			| perl "$HERE/jira-json" keys)
+		[ -z "$page" ] && break
+		echo "$page"
+		n=$(echo "$page" | grep -c .)
+		[ "$n" -lt 100 ] && break
+		from=$((from + 100))
+	done | grep -E '^[A-Z]+-[0-9]+$' | sort -u
+)
+
+count=$(echo "$keys" | grep -c .)
+if [ "$count" -eq 0 ]
+then
+	echo "$ME: no tickets found for the window $start .. $end" >&2
+	echo "[]"
+	exit 0
+fi
+echo "$ME: found $count tickets; fetching logged hours ($JOBS in parallel) ..." >&2
+
+# --- per-ticket fetch for timespent (-n1, not xargs -I: a key could collide
+#     with the replstr) ---------------------------------------------------------
+mkdir -p "$CACHE_DIR"
+records=$(
+	echo "$keys" | xargs -P "$JOBS" -n1 bash -c '
+		jira issue view "$1" --raw 2>/dev/null | perl "$0" ticket
+	' "$HERE/jira-json"
+)
+
+# --- assemble, sorted by hours desc then key ------------------------------------
+echo "$records" | perl "$HERE/jira-json" assemble | tee "$cache_file"
+
+echo "$ME: cached to $cache_file" >&2

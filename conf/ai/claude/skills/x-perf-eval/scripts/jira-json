@@ -1,0 +1,86 @@
+#! /usr/bin/env perl
+
+# jira-json: JSON filter for the /x-perf-eval skill's jira-accomplishments
+# helper.  Core modules only (JSON::PP is core since 5.14), so it runs under any
+# perl without CPAN deps or launch-perl.
+#
+# Modes (first argument); all read stdin, write stdout:
+#   keys      input is `jira issue list --raw`
+#   ticket    input is one `jira issue view --raw` object
+#   assemble  input is many such records
+
+use 5.14.0;
+use strict;
+use warnings;
+
+use JSON::PP;
+
+my $mode = shift // '';
+my $json = JSON::PP->new->canonical->allow_nonref;
+
+if ($mode eq 'keys')
+{
+	my $data = decode_stdin($json);
+	my $issues = ref $data eq 'ARRAY' ? $data
+	           : ref $data eq 'HASH'  ? ($data->{issues} // [])
+	           :                        [];
+	for my $issue (@$issues)
+	{
+		say $issue->{key} if defined $issue->{key};
+	}
+}
+elsif ($mode eq 'ticket')
+{
+	my $data = decode_stdin($json);
+	my $f = $data->{fields} // {};
+
+	my $ts       = $f->{timespent};
+	my $resolved = $f->{resolutiondate} // '';
+	$resolved = substr($resolved, 0, 10) if length $resolved;
+
+	my %rec =
+	(
+		key     => $data->{key},
+		type    => ($f->{issuetype} // {})->{name},
+		summary => $f->{summary},
+		status  => ($f->{status} // {})->{name},
+		resolved => (length $resolved ? $resolved : undef),
+		hours   => (defined $ts ? sprintf('%.1f', $ts / 3600) + 0 : undef),
+		parent  => ($f->{parent} // {})->{key},
+		labels  => $f->{labels} // [],
+	);
+	say $json->encode(\%rec);
+}
+elsif ($mode eq 'assemble')
+{
+	my @rows;
+	while (my $line = <STDIN>)
+	{
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line;
+		my $rec = eval { $json->decode($line) };
+		push @rows, $rec if $rec;
+	}
+
+	@rows = sort
+	{
+		($b->{hours} // 0) <=> ($a->{hours} // 0)
+			or ($a->{key} // '') cmp ($b->{key} // '')
+	} @rows;
+
+	print JSON::PP->new->canonical->pretty->encode(\@rows);
+}
+else
+{
+	die "usage: jira-json <keys|ticket|assemble>  (reads stdin, writes stdout)\n";
+}
+
+sub decode_stdin
+{
+	my ($codec) = @_;
+	local $/;
+	my $raw = <STDIN>;
+	return [] unless defined $raw && length $raw;
+	my $data = eval { $codec->decode($raw) };
+	return $data // [];
+}
