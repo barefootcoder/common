@@ -189,8 +189,22 @@ skill scans this file on load and surfaces due/pending items.
   records no topology to reason from. Worth an hour with a notepad: what Avalir
   plugs into, what that uplinks to, and which of those sit on the UPS, on solar,
   or on unprotected mains. Pays for itself the next time the power drops, and
-  feeds the "Power" section of the README. _(added 2026-08-17 after the
-  power-outage network post-mortem)_
+  feeds the "Power" section of the README.
+
+  **Partial progress 2026-09-02** (the Flume/Cogent packet-loss night): the
+  **layer-3** hop chain is now established and recorded in
+  `home-network-description.md`:
+
+      Haven/WiFi -> Eero 192.168.4.1 -> Flume gateway 192.168.1.254 -> Cogent <isp-hop-3> -> ...
+
+  Key correction captured there: the Flume gateway's router **is** in the path
+  (the Eero's WAN is a private `<eero-wan-ip>` lease off it, so the house is
+  double-NATted). The user believed the Flume router was unused; it is not.
+  **What is still missing is the physical and power half**: which cable runs
+  where, which switch each machine plugs into, and which of those boxes sit on
+  the Internet UPS vs the Avalir UPS vs unprotected mains. The L3 chain does not
+  answer that, so this item stays open. _(added 2026-08-17 after the
+  power-outage network post-mortem; L3 half filled in 2026-09-02)_
 
 - **anytime**: Upgrade `fonts-noto-color-emoji` on Haven and Avalir, 2.038 →
   **2.047** (already sitting in `jammy-updates`; plain `apt install
@@ -832,6 +846,95 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-03~~: **Exit node on quin: abandoned deliberately, and the advertisement removed.** quin appeared in
+  `tailscale exit-node list` and its tunnel is healthy (`tailscale ping`, 0%
+  loss, ~72ms direct), but it does not actually forward traffic: selecting it as
+  an exit node black-holes the client's entire egress. That is what cut Haven
+  off on 2026-09-02 22:58 and stranded the Claude session running there, which
+  then could not undo its own change. Most likely `net.ipv4.ip_forward` or the
+  NAT masquerade rule is off on quin (a common regression after a relaunch, and
+  quin gets relaunched a lot).
+
+  **RESOLVED 2026-09-03: don't do this at all. quin is the wrong machine for
+  the job, and the advertisement has been removed** (`tailscale set
+  --advertise-exit-node=false`, so `tailscale exit-node list` is empty again and
+  the black-hole hazard is gone).
+
+  There were **two** blockers, not one. The first was indeed forwarding:
+
+      net.ipv4.ip_forward = 0
+      net.ipv6.conf.all.forwarding = 0
+
+  Those are now set to 1 and persisted in `/etc/sysctl.d/99-tailscale-exit-node.conf`
+  (harmless to leave). But fixing them **did not work**, and a guarded end-to-end
+  retest still got nothing through. The real blocker is quin's own firewall: its
+  `ip filter FORWARD` chain ends in a catch-all
+
+      counter packets 19 bytes 8448 reject
+
+  and that counter incremented by exactly the test traffic. `reject` rather than
+  `drop` is also why the failure presents as "Connection refused" once forwarding
+  is on, versus the timeouts seen while it was off.
+
+  **That rule is work-managed and not durably editable**: `ufw` is inactive, the
+  `nftables` systemd unit is disabled, and `/etc/nftables.conf` is the stock 2022
+  Ubuntu default containing nothing of the sort, so the ruleset is installed at
+  runtime by quin's provisioning. Anything done live would be reverted at the
+  next relaunch, and quin gets relaunched constantly.
+
+  **Beyond the mechanics, this is the wrong idea on policy grounds**: quin is
+  *work* EC2 infrastructure. Routing household browsing through it puts personal
+  and family traffic through company AWS, on the company's bill, against a
+  firewall policy someone set deliberately. If a tunnel workaround is ever wanted
+  for a future ISP outage, use a personal VPS or a commercial VPN, not quin.
+  `NetfilterMode: 2` / `NoSNAT: false` were fine throughout: masquerade was never
+  implicated, and quin's own egress was healthy (0% loss, 5.9 ms to heroscapers).
+
+  **Correction to an earlier version of this item: a shell on quin does NOT
+  need the interactive Tailscale SSH approval.** Use the documented route from
+  the README's quin section, plain SSH on port 8822 as `bburden`:
+
+      ssh -p 8822 bburden@<quin-tailscale-ip>
+
+  That works unattended and has passwordless sudo. Tailscale SSH is a separate
+  mechanism and is the wrong tool here.
+
+  Nothing further to do: the advertisement is off, so no client can select a
+  broken route. **The standing lesson, if anyone builds an exit node anywhere:
+  verify by fetching THROUGH it, never by the tunnel's health.** A tunnel that
+  pings at 0% loss tells you nothing about whether the far end forwards, and
+  believing it is what cut Haven off. The retest that produced these findings
+  used a watchdog (`sudo setsid nohup bash -c 'sleep 75; tailscale set
+  --exit-node='`) armed *before* engaging, so a black-hole self-heals instead of
+  stranding the session: do that too. Mechanism and recovery one-liner: the
+  exit-node trap section in `README.md`. _(added 2026-09-02 after recovering the
+  stranded Haven session; root-caused, retested and closed 2026-09-03 from Haven)_
+
+
+- ~~2026-09-03~~: **Flume/Cogent packet loss: CLEARED on its own, no report to
+  Flume needed.** Rechecked 2026-09-03 00:20 PDT from Haven, on the normal fiber
+  path (verified not tunneled: no default route in table 52, public IP still
+  `<home-wan-ip>`). All four destinations that failed the night before are at
+  **0% loss**: heroscapers `<heroscapers-ip>` (was 90%), access.paylocity
+  `<paylocity-ip>` (was 60%), news.ycombinator `<hn-ip>` (was 90%), AdGuard
+  DNS `94.140.14.14` (was 80%). Pages that returned "200 with 0 bytes" now fetch
+  in full (heroscapers 164 KB, Paylocity 22 KB, HN 34 KB), and the AdGuard DoT
+  handshake completes, so the kids' Private DNS works again.
+
+  **What actually changed: Cogent re-routed, and traffic still transits Cogent.**
+  Hops 1 – 4 are identical to the bad trace, but hop 5 is now `<cogent-hop-b>` at
+  4.9 ms where it used to be `<cogent-hop-a>` at 93% loss, and latency now climbs
+  gradually across the continent (5 → 19 → 37 → 53 → 68 ms) instead of jumping
+  straight to 134 ms. End-to-end latency roughly halved: heroscapers 166 → 77 ms,
+  HN 145 → 55 ms. So the fault was one degraded segment inside Cogent, routed
+  around, and nothing in the house was ever involved.
+
+  Incidental validation of the method in `summary:flume-cogent-transit-loss.md`:
+  the healthy trace still shows 50 – 75% loss at intermediate hops 6, 8 and 9
+  while hops 7, 10, 11, 12 and the destination are all 0%. Textbook ICMP
+  rate-limiting artifact. Do not read those as real.
+  _(added 2026-09-02, completed 2026-09-03)_
 
 - ~~2026-08-31~~: **Hibernate round-trip test on Haven: PASSED.** Run from the
   Mint Menu rather than `systemctl hibernate`, deliberately: the menu acts as the

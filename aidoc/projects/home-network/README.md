@@ -221,6 +221,47 @@ value here makes the machine sleep **twice**, throwing away the passphrase-free
 resume-from-RAM that hybrid-sleep exists to give you. Setting MATE to *match*
 UPower's action does not help.
 
+### Trap: an agent can cut its own network with a Tailscale exit node
+
+**`sudo tailscale set --exit-node=<node>` sends ALL of that box's egress through
+the named node. If the node does not actually forward traffic, the box instantly
+loses every external connection: including, when the box is running Claude Code,
+the agent's own connection to the Anthropic API.** The agent is then stuck
+retrying (`Connection refused, a firewall or proxy may be blocking it
+(ConnectionRefused)`) and **cannot undo its own change**, because undoing it
+needs the connection it just severed. This happened on Haven 2026-09-02 22:58.
+
+Recovery, from any other machine on the LAN or tailnet:
+
+```bash
+ssh haven bash -s <<'EOF'
+sudo tailscale set --exit-node=
+EOF
+```
+
+Connectivity returns immediately: no NetworkManager restart, no reboot. (The
+stuck session restarted NM three times on its own; none of it helped, because NM
+was never the problem.)
+
+Two things worth carrying forward:
+
+- **quin advertises an exit node that does not work.** It shows up in
+  `tailscale exit-node list` and the tunnel to it is healthy (`tailscale ping
+  quin-1757731644` gives 0% loss at ~72ms, direct), but TCP through it never
+  completes, and `journalctl -u tailscaled` fills with `open-conn-track: timeout
+  opening (TCP ... => <dest>:443) to node [pFFUb]`. Most likely `ip_forward` or
+  the NAT masquerade rule is off on quin; unconfirmed, because Tailscale SSH to
+  quin (login user `ubuntu`) needs an interactive browser approval. **Do not
+  select quin as an exit node until that is fixed and verified.**
+- **A healthy tunnel to a node proves nothing about whether the node forwards.**
+  Verify with one real fetch through the exit node before treating it as usable,
+  and know how you would unset it from another box first.
+
+Diagnosing this from outside also has a wrinkle worth knowing: an exit node does
+**not** appear as a `default` route in `ip route show`. Tailscale installs it as
+policy routing, so look at `ip rule show` (priority 5270) and `ip route show
+table 52`, or just read `sudo tailscale debug prefs | grep -i exitnode`.
+
 ### Password-less sudo on Avalir and Haven
 Both Avalir and Haven are set up for **password-less `sudo`** for the primary
 user: `sudo` runs privileged commands without ever prompting for a password.
@@ -652,6 +693,23 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **ISP is Flume fiber, not Spectrum, and the house is double-NATted
+  (2026-09-02):** Docs said "Spectrum ... via coax" for an unknown length of time;
+  it is **Flume fiber** now. Also established: the Flume gateway's router
+  (`192.168.1.254`) **is** in the path, with the Eero holding a private WAN lease
+  (`<eero-wan-ip>`) behind it, so there are two layers of NAT. The user believed
+  the Flume router was unused, so do not take that framing at face value.
+  IPv6 is ULA-only with **no default route**, i.e. not actually working despite
+  older "IPv6 enabled" wording. Corrected in
+  [home-network-description.md](home-network-description.md).
+- **House-wide "sites partially load then stall", traced to Cogent transit
+  (2026-09-02):** Not a local fault, and **not something a router or modem reset
+  can fix**: 60 – 90% packet loss to any destination routed via Cogent's
+  `154.54.x.x` backbone, while the LAN and the first external hops were clean at
+  0% loss. Flume rides directly on Cogent. Full diagnosis, the reusable
+  working-vs-failing `mtr` comparison method, and the trap of misreading
+  intermediate-hop ICMP loss as real: `summary:flume-cogent-transit-loss.md`.
+  Recheck/report item in `TODO.md`.
 - **Avalir subwoofer bass tamed; the control was hardware all along (2026-08-30):**
   Bass was felt through the structure even when the music was inaudible, and no
   software layer owns the knob: the ALSA codec, the volume applet, and a
@@ -1073,7 +1131,11 @@ Parses QNAP Nakama email alerts to extract the actual alert messages from MIME-e
 
 ## Key Network Details
 
-- **IP Range**: Private RFC1918 range (DHCP managed by Eero router)
+- **ISP**: Flume fiber, transiting via Cogent (public IP is Cogent address space)
+- **IP Range**: LAN is `192.168.4.0/22`, Eero at `192.168.4.1` (DHCP managed by Eero)
+- **Double NAT**: Eero's WAN is a private `192.168.1.x` lease from the Flume
+  gateway router at `192.168.1.254`. Both layers are live; the Flume router is
+  not bridged or bypassed.
 - **VPN Network**: Tailscale subnet for secure remote access
 - **Primary User**: [see private/credentials.md] across all Linux systems
 - **Security**: UFW firewalls on Linux systems, no external port forwarding

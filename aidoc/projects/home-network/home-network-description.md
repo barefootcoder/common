@@ -1,8 +1,19 @@
 # Network Description
 
 ## Hardware Components
-- **Internet Connection**: Spectrum (formerly Time-Warner Cable) with a provider-supplied modem connected via coax
-- **Primary Router**: Eero mesh WiFi system with IPv6 enabled
+- **Internet Connection**: Flume fiber (replaced Spectrum/Time-Warner coax)
+  - The Flume-supplied gateway runs its own router at `192.168.1.254`, and it **is
+    in the path**: the Eero takes a private WAN lease (`<eero-wan-ip>`) from it, so
+    the house runs **double NAT**. Verified 2026-09-02 by UPnP
+    `GetExternalIPAddress` on the Eero plus a hop-by-hop trace. Do not assume the
+    Flume router is bypassed or bridged: it is not.
+  - Public IP as of 2026-09-02 was `<home-wan-ip>`, **Cogent** address space, and
+    the first external hop is Cogent too: Flume rides on Cogent transit.
+- **Primary Router**: Eero Pro 6 mesh WiFi system
+  - LAN is `192.168.4.0/22`, Eero at `192.168.4.1`
+  - IPv6: the Eero hands out ULA addresses (`fdbd:...`) but as of 2026-09-02
+    there is **no IPv6 default route**, so IPv6 does not actually reach the
+    internet. Older "IPv6 enabled" wording described local addressing only.
   - Main gateway configured with DHCP
   - At least one mesh extender node located upstairs
   - UPnP enabled, Amazon Connected Home integration active
@@ -32,7 +43,13 @@
     - Interactive shell: tcsh; scripts use bash
     - Filesystem: UsrMerge implemented (/bin → /usr/bin, etc.)
     - Note: Clevo laptop with DKMS keyboard backlight module
-    - Note: Keyboard generates non-standard keycodes for numpad keys (e.g., keypad decimal is keycode 129 `<KPPT>` instead of standard 91 `<KPDL>`)
+    - Note: the keypad decimal key emits the **standard** keycode 91 (`<KPDL>`).
+      This doc long claimed a non-standard 129 / `<KPPT>`; that is wrong, and the
+      wrong value derailed earlier work. Verified 2026-09-03: the kernel maps
+      scancode `0x53` to keycode 83, i.e. X keycode 91, while 129 would require
+      scancode `0x7E` (the ABNT2 keypad-comma), a key this keyboard does not
+      have. XKB knows 129 only as the generic `<I129>`; no `<KPPT>` exists. See
+      `keypad-colon-investigation.md`.
   - **Avalir**: Linux Mint 21.1 (Vera) running Mate, based on Ubuntu Jammy
     - Desktop machine hardwired through office hub
     - Static IP: [see private/network-details.md]
