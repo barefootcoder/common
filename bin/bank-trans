@@ -84,7 +84,7 @@ my %DESCRIPTIONS =
 							qr/jessie flores/i,
 							qr/fidelity nationa/i,
 							qr/Home Depot/i,
-							qr/ChatGPT/i,
+							qr/BackBlaze/i,
 						],
 	Cars			=>	[
 							qr/Carmax Auto Fin./i,
@@ -166,7 +166,7 @@ my %DESCRIPTIONS =
 	School			=>	[
 							qr/Outschool/i,
 							qr/Barefoot Within the( Trees Curriculum)?/i,
-							qr/CuriosityStream/i,
+							qr/Curiosity ?Stream/i,
 							qr/Discovery Cube/i,
 							qr/Discovery Scien(ce)?/i,
 							qr/UNDERWOOD FAMI/i,
@@ -291,7 +291,6 @@ my %DESCRIPTIONS =
 							qr/Urban Plate/i,
 							qr/Hopdoddy/i,
 							qr/Smoke & Vape/i,
-							qr/BackBlaze/i,
 							qr/Miniature Market?/i,
 							qr/TrollAndToad/i,
 							qr/NobleKnight/i,
@@ -311,6 +310,7 @@ my %DESCRIPTIONS =
 							qr/parking.*playa vista/i,
 							qr/GOOGLE \*INNERSLOTH/i,
 							qr/ACTBLUE\*/i,
+							qr/YouTube Member(ship)?/i,
 						],
 	Charity			=>	[
 							qr/Maximum Fun/i,
@@ -350,6 +350,7 @@ my %DESCRIPTIONS =
 							qr/Scott Lindsay Johnson/i,
 							qr/HELLOWISP.COM/i,
 							qr/Carbon Health/i,
+							qr/Quest Diagnostics/i,
 						],
 	
 );
@@ -664,7 +665,6 @@ foreach (@transactions)
 						Nintendo				=>	'Perrin',
 						'Smoke & Vape'			=>	'Buddy',
 						'MP3VA.com'				=>	'Buddy',
-						BackBlaze				=>	'Buddy',
 						'DriveThruRPG []'		=>	'Buddy',
 						'MCDM Prod'				=>	'Buddy',
 						BandCamp				=>	'Buddy',
