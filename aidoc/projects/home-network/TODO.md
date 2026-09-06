@@ -134,8 +134,29 @@ skill scans this file on load and surfaces due/pending items.
   Downstream fallout from this outage, tracked separately in
   [nas-sync/TODO.md](nas-sync/TODO.md): the reboot wiped `/share/homes` on Nakama
   and locked out SSH key auth.
+
+  **NEW EVIDENCE 2026-09-05: a second unclean power loss, and this one narrows the
+  suspects.** Nakama booted at **~16:54:24** (`uptime`, plus the 12 boot-stamped
+  `/share` symlinks at 16:55:26; QTS logged `[Power] The system was not shutdown
+  properly last time` at 16:56:11). The user was unaware of any power event. **On
+  2026-08-26 the router and NAS died together; this time the NAS died alone.**
+
+  Weigh the two witnesses differently, and do not repeat this mistake (the user
+  had to correct it):
+  - **Avalir's UPS staying on line power is only suggestive.** The two UPSes are
+    on **separate breakers**, so one circuit can drop without the other, and does.
+  - **The Eero staying up IS definitive**, because the **Eero and the QNAP share
+    the Internet UPS**. Its UPnP endpoint answered continuously across the whole
+    window and neither machine's network path logged an interruption. Same UPS,
+    same moment, one load died and the other did not.
+
+  So the Internet UPS did not fail to carry its load this time, which rules out a
+  whole-unit transfer failure for this occurrence and points at **Nakama's own
+  power path**: its PSU, its cord, or the single outlet it occupies (including the
+  surge-only-bank possibility above, which would explain both events). Check that
+  one outlet and cord specifically, not just the UPS.
   _(added 2026-08-27 while investigating the `purple-snapshot` URGENT popup; dated
-  a week out at the user's request)_
+  a week out at the user's request; new evidence added 2026-09-05)_
 
 - **anytime**: Build a durable isolation platform for Avalir's Logitech Z407
   subwoofer, replacing the interim cardboard box (unstable, and it will compress

@@ -1,23 +1,125 @@
 #!/bin/bash
-# Run these commands after QNAP firmware updates
-# See private/network-details.md for NAS hostname and SSH port
+#
+# nakama-firmware-fix: repair what a Nakama reboot breaks--the /share/homes
+# symlink, and passwordless sudo.
+#
+# Nakama's /share is a 16 MB tmpfs and QTS rebuilds share symlinks at boot only
+# for shares in its registry.  `homes` is not in it, so every reboot drops
+# /share/homes, which takes ~/.ssh/authorized_keys with it and locks out key
+# auth.  Background: nas-sync/summary:nakama-tmpfs-shadowing.md.
+#
+# The lockout takes out key auth AND passwordless sudo at once, so passwords are
+# the expensive part of running this: probe over key auth first, and do every
+# repair in ONE interactive connection.
+
+set -u
+ME=${0##*/}
 
 NAS_HOST=$(sed -n 's/^- \*\*NAS Hostname\*\*: //p' "$(dirname "$0")/private/network-details.md")
 : ${NAS_HOST:?'Cannot determine NAS hostname from private/network-details.md'}
 
-function nas-run
+failed=()
+
+function note-failure
 {
-	ssh -t "$NAS_HOST" "$@"
+	failed+=("$1")
+	echo "$ME: *** FAILED: $1" >&2
 }
 
-echo "Fixing /share/homes symlink..."
-nas-run 'set -x; if [ ! -L /share/homes ]; then cd /share && sudo ln -s CACHEDEV1_DATA/homes homes; else echo "/share/homes already a symlink, leaving it"; fi'
+read -r -d '' probe <<'REMOTE' || true
+if [ -L /share/homes ] && [ "$(readlink -f /share/homes)" = /share/CACHEDEV1_DATA/homes ]
+then
+	echo "homes:ok"
+else
+	echo "homes:BROKEN:$(ls -ld /share/homes 2>&1)"
+fi
+sudo -n true 2>/dev/null && echo "sudo:ok" || echo "sudo:BROKEN"
+REMOTE
 
-echo "Fixing passwordless sudo..."
-admin=administrators
-sudoers=/usr/etc/sudoers
-nas-run "grep -q '$admin.*NOPASSWD' $sudoers || sudo cp -p $sudoers $sudoers.backup &&
-	sudo sed -i 's/%$admin ALL=(ALL) ALL/%$admin ALL=(ALL) NOPASSWD: ALL/' $sudoers"
+# sudoers first: it is what makes the symlink's sudo passwordless.  The `if`
+# is load-bearing: `grep || cp && sed` parses as `(grep || cp) && sed`, which
+# ran the sed on every invocation.
+repair='set -x
+if ! grep -q "administrators.*NOPASSWD" /usr/etc/sudoers
+then
+	sudo cp -p /usr/etc/sudoers /usr/etc/sudoers.backup &&
+	sudo sed -i "s/%administrators ALL=(ALL) ALL/%administrators ALL=(ALL) NOPASSWD: ALL/" /usr/etc/sudoers
+fi
+if [ ! -L /share/homes ]
+then
+	cd /share && sudo ln -s CACHEDEV1_DATA/homes homes
+fi'
 
-echo "Done! Testing SSH access..."
-nas-run 'echo "SSH works!" && sudo echo "Passwordless sudo works!"'
+# run-probe is deliberately NOT called via $(...): that would run it in a
+# subshell and lose $key_auth.
+verdict=
+key_auth=REFUSED
+
+function run-probe
+{
+	verdict=$(ssh -o BatchMode=yes -o ConnectTimeout=12 "$NAS_HOST" bash -s <<<"$probe" 2>/dev/null | tr -d '\r')
+	if [[ $verdict == *homes:* ]]
+	then
+		key_auth=ok
+	else
+		key_auth=REFUSED
+		verdict=$(ssh "$NAS_HOST" bash -s <<<"$probe" 2>/dev/null | tr -d '\r')
+	fi
+}
+
+echo "== checking $NAS_HOST (no password needed unless something is broken)"
+run-probe
+
+if [[ $verdict == *homes:ok* && $verdict == *sudo:ok* && $key_auth == ok ]]
+then
+	echo "$ME: nothing to repair; $NAS_HOST is already healthy."
+	exit 0
+fi
+
+echo "== repairing (sudoers first, then the symlink, in one connection)"
+ssh -t "$NAS_HOST" "$repair"
+rc=$?
+if (( rc != 0 ))
+then
+	note-failure "repair step (exit $rc)"
+	# 255 is ssh's own "connection died" status, not the remote command's.
+	(( rc == 255 )) && echo "$ME:     the SSH session itself died, so nothing was repaired" >&2
+fi
+
+echo "== verifying (this is the part that actually decides)"
+run-probe
+
+case $verdict in
+	*homes:ok*)     echo "   /share/homes -> CACHEDEV1_DATA/homes  ok" ;;
+	*homes:BROKEN*) note-failure "/share/homes is STILL not a correct symlink: $(sed -n 's/^homes:BROKEN://p' <<<"$verdict")" ;;
+	*)              note-failure "could not reach $NAS_HOST at all to verify it" ;;
+esac
+
+case $verdict in
+	*sudo:ok*) echo "   passwordless sudo  ok" ;;
+	*)         note-failure 'passwordless sudo still not working' ;;
+esac
+
+if [[ $key_auth == ok ]]
+then
+	echo "   key-based SSH  ok"
+else
+	note-failure 'key-based SSH is STILL refused'
+fi
+
+echo
+if (( ${#failed[@]} == 0 ))
+then
+	echo "$ME: all checks passed; $NAS_HOST is fully repaired."
+	exit 0
+fi
+
+echo "$ME: ================ NOT FIXED ================" >&2
+for f in "${failed[@]}"
+do
+	echo "$ME:   - $f" >&2
+done
+echo "$ME: Re-run this script; if it keeps dying at session setup, log in" >&2
+echo "$ME: interactively ('ssh $NAS_HOST') and place the symlink by hand:" >&2
+echo "$ME:   cd /share && sudo ln -s CACHEDEV1_DATA/homes homes" >&2
+exit 1

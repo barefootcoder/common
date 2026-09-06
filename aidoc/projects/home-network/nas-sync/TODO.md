@@ -32,13 +32,68 @@ here, not there.**
   in its registry, and `homes` is the one share not in it. So **every** Nakama
   reboot drops `/share/homes`, which takes `~/.ssh/authorized_keys` with it and
   locks out key auth until someone logs in with a password and runs
-  `../nakama-firmware-fix`. Three occurrences so far (Nov 2025, 2026-06-20,
-  2026-08-26). It is also self-masking: the lockout disables
+  `../nakama-firmware-fix`. Four occurrences so far (Nov 2025, 2026-06-20,
+  2026-08-26, 2026-09-05). It is also self-masking: the lockout disables
   `bin/nakama-share-check`, the very thing that would report it.
 
-  **It is genuinely unclear that anything can be done**, so treat this as an
-  investigation with a real chance of "no, we live with it". Rough candidates,
-  cheapest first, none of them validated:
+  **2026-09-06: FIXED and verified against a controlled reboot.** Timeline:
+
+      00:34:41  boot
+      00:35:17  QTS rebuilds the 12 registry symlinks (+36s)
+      00:39:00  our cron restores `homes` (+4m19s)
+      00:39:03  key auth works again
+
+  The lockout now self-heals with no human involvement, but the window is
+  **~4.3 minutes, not 60 s**, because `crond` starts late in the QTS boot. That
+  is inside every consumer of the NAS (`purple-snapshot` at 03:00,
+  `nakama-share-check` every 4 h), so it is fine: just do not call it instant.
+
+  1. **Self-heal cron (primary, CONFIRMED WORKING).** In the persistent
+     `/etc/config/crontab`:
+
+         * * * * * [ -L /share/homes ] || [ -e /share/homes ] || /bin/ln -s CACHEDEV1_DATA/homes /share/homes
+
+     The `-e` arm refuses to act if something real (a tmpfs directory) is
+     squatting the path, leaving that case to `bin/nakama-share-check` rather
+     than nesting a symlink inside it. Reload with
+     `crontab /etc/config/crontab && /etc/init.d/crond.sh restart`.
+  2. **Key auth decoupled from `/share/homes`: TRIED, DOES NOT WORK, do not
+     retry this route.** `/etc/config/ssh/authorized_keys/nami` holds a
+     root-owned key copy and that path **does** authenticate (proven with a
+     throwaway sshd on port 2323 reading keys only from there), but an
+     `AuthorizedKeysFile` directive added to `sshd_user_config` was still absent
+     from the assembled `/etc/config/ssh/sshd_config` after the reboot: QTS's
+     boot-time assembly honours only `AllowUsers`. Leftovers are inert.
+
+  **`/etc/ssh/sshd_config` is a decoy**: the live daemon runs
+  `/usr/sbin/sshd -f /etc/config/ssh/sshd_config -p 2322`. `/etc` is a ramdisk;
+  `/etc/config` symlinks to the persistent `/mnt/HDA_ROOT/.config`, so anything
+  written under `/etc/config` survives. The registry that drives the boot-time
+  rebuild is `/etc/config/smb.conf`'s share stanzas: 12 stanzas, 12 rebuilt
+  symlinks, and `homes` has none. The home-folders feature appears simply off
+  (`grep -i home` over `uLinux.conf` returns nothing).
+
+  **Passwordless sudo can never persist, and Issue 2 was misfiled the same way.**
+  `/usr/etc/sudoers` is on `/`, a ramdisk, so every reboot reverts it to
+  `%administrators ALL=(ALL) ALL`. Now also self-healing via
+  `/etc/config/nakama-sudoers-selfheal.sh`, a second crontab line, verified by
+  reverting `sudoers` by hand and watching cron restore it in ~5 s. **Why a
+  script and not an inline command: cron treats an unescaped `%` as a newline**
+  and would mangle `%administrators`. Remaining exposure is a firmware update
+  rewriting `/etc/config/crontab`; `bin/nakama-share-check` is the backstop.
+
+  **Trap that produced a confidently wrong theory:** Syncthing's `connection
+  reset by peer` timestamps do **not** mark when a peer went away. An abrupt
+  power loss sends no FIN, so peers' sockets sit open unaware; what they log is
+  the RST from the returning box's fresh TCP stack rejecting the stale
+  connection. The reset marks the peer's **return**. Get `uptime` from the box
+  instead.
+
+  Baseline, so it is not re-investigated as a suspicious change: firmware is
+  **5.2.7 / 20251024** and sshd greets as **`OpenSSH_10.0p2`**, which is what
+  QTS 5.2.7 ships.
+
+  Candidates below are superseded by the fix above, kept for the reasoning:
   1. **Register `homes` the way `incrementals` was registered** (2026-08-12, and
      confirmed working through the 2026-08-26 reboot). Tempting, but `homes` is
      not an ordinary share: it is the Samba home root
@@ -333,6 +388,31 @@ over them.
   documented redundancy is already just Nakama-disk + B2: so going B2-only takes it from
   2 copies to 1. Weigh per-directory rather than wholesale, and record the exception in
   the README. The RAID-1 second drive is the real fix. _(added 2026-07-25)_
+
+  **2026-09-06, the user's framing: the hard part is not choosing what to evict,
+  it is making the sync tolerate asymmetry.** Once a path is B2-only the two
+  sides legitimately disagree forever, and every tool here defaults to reading
+  "absent on one side" as "delete the other". This gates the whole idea:
+  - **rclone (roadmap P4's nightly cron)**: `rclone sync` would **delete the
+    tiered objects from B2** on its first run, the exact disaster this is meant
+    to prevent. Either the job becomes `rclone copy` (never deletes, so B2 grows
+    without bound) or tiered paths get an explicit filter file. Pick one, and
+    make the choice impossible to forget.
+  - **Syncthing**: for any share on the mesh, deleting from Nakama propagates
+    everywhere. Tiering is only safe for shares that are not Syncthing-managed,
+    or the path must be excluded there too. Verify rather than assume.
+  - **A manifest is required**: a recorded list of intentionally-tiered paths,
+    so a future agent can tell "deliberately B2-only" from "went missing and
+    nobody noticed". Without it the tiering is indistinguishable from data loss.
+
+  **Measured 2026-09-05** (the volume crossed its 80% alert again): 2.8 T total,
+  2.2 T used, **554.7 GB free, 81%**. By share: `archive` **1108 GB**,
+  `sync_hist` **511 GB**, `music` 157, `homes` 156, `personal` 135, `backup` 93,
+  `camera` 68, `rpg` 33, rest under 5. Those sum to ~2.27 T, i.e. all the used
+  space, so **snapshots are not a hidden consumer**. `sync_hist` is recoverable
+  version history rather than primary data, so it may be a cheaper target than
+  tiering `archive` offsite at all: but it is entangled with the "make
+  `sync_hist` be ONE thing" item above. _(extended 2026-09-06)_
 
 - **anytime** -- `b2:barefoot-common/zadash/` (55.5G) is **entirely deletable
   duplication**: its only content is `camera-bak/`, a whole-share backup of `camera`,

@@ -8,7 +8,16 @@ QNAP firmware updates have a history of breaking configuration. This document tr
 ## Historical Firmware Update Issues
 
 ### Issue 1: Missing `/share/homes` Symlink
-**Affected:** **ANY reboot** (observed: November 2025, 2026-06-20, 2026-08-26)
+**Affected:** **ANY reboot** (observed: November 2025, 2026-06-20, 2026-08-26, 2026-09-05)
+
+> **2026-09-06: this now REPAIRS ITSELF; check before touching anything.** A cron
+> line in Nakama's persistent `/etc/config/crontab` recreates the symlink,
+> verified against a controlled reboot. `crond` starts late in the QTS boot, so
+> allow **4 to 5 minutes** after the NAS comes up: if key auth is refused, wait
+> that long and retry before reaching for a password. Details in
+> `nas-sync/TODO.md`. A theory that a bare service restart could also drop the
+> symlink was investigated and **refuted**: the 2026-09-05 boot is confirmed by
+> `uptime` and by the boot-stamped `/share` symlinks.
 
 > **Correction, 2026-08-27: firmware updates are not the cause, reboots are.**
 > This was misattributed because the first two occurrences happened to follow
@@ -43,7 +52,20 @@ ssh -p $NAS_PORT <USER>@$NAS  # Should work with key auth now (see private/crede
 ```
 
 ### Issue 2: Passwordless Sudo Disabled
-**Affected:** Firmware updates (observed: November 2025)
+**Affected:** **EVERY reboot**, not firmware updates (observed: November 2025, and
+every reboot since it was checked for)
+
+> **Correction, 2026-09-06: misfiled exactly the way Issue 1 was.** A controlled
+> reboot with no update involved left `/usr/etc/sudoers` back at
+> `%administrators ALL=(ALL) ALL`. The cause is structural: **`/usr/etc/sudoers`
+> sits on `/`, which is a ramdisk** (`df` reports the device as `none`), so a
+> `NOPASSWD` edit cannot survive by construction. The fix below is therefore a
+> papering-over to be re-applied, not a durable repair.
+>
+> **Also self-healing as of 2026-09-06**, via
+> `/etc/config/nakama-sudoers-selfheal.sh` run every minute from the persistent
+> crontab; verified by reverting `sudoers` by hand and watching cron restore it
+> in ~5 s. So after a reboot, wait a minute and check before doing anything.
 
 **Symptom:**
 - `sudo` commands prompt for password even though user is in `administrators` group
