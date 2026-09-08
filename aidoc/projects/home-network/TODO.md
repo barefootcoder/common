@@ -5,6 +5,30 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime (when it recurs)**: **Haven's intermittent screen blinking.** Brief
+  sub-second loss of the whole image, in clusters of 2 – 5, roughly 15 – 30 s
+  apart, uncorrelated with typing. Ran 2026-09-08 for about 35 minutes, stopped
+  on its own, and has not been seen since.
+  **Do not re-derive the software side.** That session ruled out every software
+  cause it could reach, and recorded the re-check command for each plus two
+  traps that will otherwise waste your time, in
+  `summary:haven-screen-blink-intermittent.md`. Read it first.
+  **The leading hypothesis is the physical display path** (an eDP cable gone
+  marginal at the lid hinge, the panel driver board, or the panel power rail),
+  untested because it needs someone at the machine. **Run that doc's playbook in
+  order, least-perturbing first, because several tests can themselves end the
+  episode:** lid flex, then an external monitor on `HDMI-1`, then a bare VT, and
+  LAST the display power-cycle (`xset dpms force off`, wake, watch 2 – 3 min).
+  That last one tests why the 2026-09-08 episode stopped: the user's own theory
+  that the ordinary idle blank cleared it, which the timeline supports over the
+  observer-effect theory floated during the session.
+  Two things deliberately deferred: **FBC** is enabled and is a genuine suspect
+  but has no runtime toggle, so testing it costs a kernel cmdline change plus a
+  reboot into a LUKS prompt: do the cheap physical tests first. And a **brief
+  DPMS blank is untested rather than cleared**, since the logger only started
+  after the symptom had stopped. _(added 2026-09-08 during the screen-blink
+  investigation)_
+
 - **anytime (next time Haven's battery runs flat, which is happening often)**:
   **Confirm the double-sleep fix held.** On 2026-09-01 a critical battery slept
   Haven **twice**: UPower ran `hybrid-sleep`, then mate-power-manager hibernated
@@ -503,7 +527,13 @@ skill scans this file on load and surfaces due/pending items.
   was too full to trigger one). Next time Haven is plugged in below ~80%, watch
   the "Haven is bulk-charging" bubble climb its % in place, and check
   `~/local/log/bulk-charge-mon.log` for the BULK on/off pair. See the
-  "bulk-charge-mon" tool entry in README. _(added 2026-06-11 during the
+  "bulk-charge-mon" tool entry in README.
+  **Update 2026-09-08: the BULK on/off pairs are confirmed firing repeatedly**,
+  many clean pairs logged from 2026-09-04 onward, so that half is done. Observed
+  live this session: `BULK on pct=21% charge=39.3W` at 14:56:26 on a plug-in at
+  20%, the highest bulk rate in the log to date. Only the *visual* in-place
+  live-% climb of the bubble still wants an eyeball, on any plug-in below ~80%.
+  _(added 2026-06-11 during the
   notify-path fix + live-update build)_
 
 - **anytime** — Avalir trackball lag: identify the interferer / find a fix. The

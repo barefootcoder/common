@@ -65,7 +65,12 @@ copies. This is independent of any app-level `.bak`/archive or editor swap file.
 **Where the old copies live** -- under the share's `.stversions/`, mirroring the
 file's normal relative path, with a timestamp suffix:
 
-    /srv/sync_hist/<share>/.stversions/<same/relative/path>/<name>~YYYYMMDD-HHMMSS
+    /srv/sync_hist/<share>/.stversions/<same/relative/path>/<basename>~YYYYMMDD-HHMMSS.<ext>
+
+The stamp goes **before** the extension, not after the full filename:
+`TODO.md` archives as `TODO~20260908-150102.md`, NOT `TODO.md~20260908-150102`.
+Globbing for the latter finds nothing, which reads as "no history for this
+file" and is wrong.
 
 The `~YYYYMMDD-HHMMSS` is *when that version was superseded* (archived), not when
 it was written -- so the copy you want is the newest suffix from *before* the
