@@ -59,21 +59,33 @@ Start with the count, which is both the gate and the work list:
 ```
 
 No output means there is no new prose at all: go straight to staging.  Otherwise it prints one
-line per file, and **each of those files gets its own invocation of the pass.**  Never hand the
-pass a whole multi-file diff: its attention divides across whatever it is given, so a seven-file
-diff yielded four small cuts over seven sequential rounds and half an hour of wallclock, where
-one file at a time converges in two or three rounds.
+line per file.  **How each file gets trimmed turns on whether it is newly-created or merely
+modified** (`git status --porcelain`: `??` vs ` M`), because the pass trims a *whole* file while
+your new prose may be only a few lines of one:
 
-**Fan the files out concurrently.**  With more than one file to trim, spawn one general-purpose
-agent per file, each looping the pass on its own file and nothing else.  They edit disjoint
+- **Newly-created (untracked) file**: the whole file is your addition, so the whole-file pass
+  fits.  Each such file gets its own invocation of the pass (below).
+- **Modified file**: only the lines you added are yours.  Do NOT hand the whole file to the
+  pass: it would trim the *entire* file, slow on a big doc and rewriting pre-existing prose you
+  did not author (a scope violation on a shared tree).  Instead read `git diff -- <file>`, trim
+  only the lines you added, and leave every pre-existing line byte-identical: a self-review of a
+  handful of lines, not a fork loop.
+
+Never hand the pass a whole multi-file diff: its attention divides across whatever it is given,
+so a seven-file diff yielded four small cuts over seven sequential rounds and half an hour of
+wallclock, where one file at a time converges in two or three rounds.
+
+**Fan the newly-created files out concurrently.**  With more than one such file to trim, spawn
+one general-purpose agent per file, each looping the pass on its own file and nothing else.  They edit disjoint
 files, so they cannot collide, and wallclock tracks the slowest single file instead of the sum.
 
 **Each loop re-invokes until its pass reports nothing, and stops at five rounds either way.**  A
 fresh fork reading trimmed text often still finds something, so one round is never enough; note
 any file that hits the cap and go stage.
 
-**Order matters: the pass edits files, so every loop must finish before `git add`.**  Trim after
-staging and the trimmed text sits unstaged while the untrimmed text gets committed.
+**Order matters: trimming edits files, so every fork loop and self-review must finish before
+`git add`.**  Trim after staging and the trimmed text sits unstaged while the untrimmed text
+gets committed.
 
 Three constraints on how the count is used:
 
