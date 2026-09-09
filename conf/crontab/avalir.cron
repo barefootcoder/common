@@ -4,3 +4,4 @@
 0     8 * * * bash -c "sudo journalctl -p err --since '24 hours ago' | grep -v UFW >> $HOME/.logs/hw-errors-\$(date +\%Y-\%m).log 2>&1"
 0     3 * * * $HOME/bin/purple-snapshot
 0   */4 * * * $HOME/common/aidoc/projects/home-network/nas-sync/bin/nakama-share-check
+*/15  * * * * $HOME/common/aidoc/projects/home-network/ai-alerts/bin/ai-alert-monitor

@@ -55,8 +55,8 @@ And the universal rule: **everything on Nakama is periodically synced to B2.**
 > not Nakama.** (So a catastrophic NAS failure never leaves a share with only a
 > cloud copy to restore from.)
 
-The tiers above state the *general* placement (all four nodes). Two deliberate
-exceptions, both already true today:
+The tiers above state the *general* placement (all four nodes). Three deliberate
+exceptions, all already true today:
 
 - **`work` need not be on Haven.** It is a live Syncthing folder on Avalir
   (4.8G, edited daily, and bound up in Claude skills that break without it),
@@ -64,6 +64,14 @@ exceptions, both already true today:
   is an empty 4K shell with no `.stfolder`, and that is fine.
 - **`rpg` need not be on Avalir.** It happens to be there now, which is also
   fine; the point is it isn't required.
+- **Nakama runs exactly one Send & Receive folder: `ops`** (added 2026-09-08). Every
+  data share there stays Receive Only, but this one must be writable, because it carries
+  the [ai-alerts](../ai-alerts/README.md) files and any node has to be able to raise an
+  alert about itself. Tiny, no user data, outside the tier table. It lives at
+  `/share/CACHEDEV1_DATA/ops` (`/shares/ops` as the container sees it) and is
+  deliberately **not** a registered QTS share, so it needs no `/share/ops` symlink and
+  **`bin/nakama-share-check` skips it by name**, alongside `lost+found`. Do not add the
+  symlink: unregistered ones vanish at every reboot, as `homes` keeps proving.
 
 Document new exceptions here rather than special-casing them elsewhere.
 
@@ -118,9 +126,9 @@ the sync-relevant facts:
   QTS rebuilds those symlinks at boot only for shares registered in
   `/etc/config/smb.conf`, and a hand-made one silently becomes a RAM directory
   ([summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md)).
-  BusyBox coreutils (`sort -n`, not `sort -h`). **No Syncthing and no Container
-  Station installed** (only QPKG is MalwareRemover). The consolidation hub and
-  the staging point for B2.
+  BusyBox coreutils (`sort -n`, not `sort -h`). **Container Station is installed and
+  runs a receive-only Syncthing container** (Phase 3, done 2026-06-25), plus the one
+  Send & Receive folder for `ops`. The consolidation hub and the staging point for B2.
 - **Zadash** -- Linux, *unreliable hardware*, data at `/srv/sync_hist`. tcsh.
   **Current** version-history authority: Syncthing `sendreceive` + `staggered`
   versioning, `maxAge=0` (keep versions forever), 6 folders (the 5 important +

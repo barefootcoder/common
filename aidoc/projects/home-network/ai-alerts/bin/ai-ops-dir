@@ -1,0 +1,23 @@
+# Sourced by the ai-alert* tools.  Resolves where the `ops` Syncthing share lives on
+# this host; the path differs per machine.
+#
+# Mere existence is NOT enough: accepting an empty look-alike directory means writing
+# a heartbeat that nothing will ever read.
+#
+# The guard on $ops_dir lets tests point at a scratch dir.
+
+if [[ ! $ops_dir ]]
+then
+	for _ops_candidate in /export/ops /srv/ops /share/CACHEDEV1_DATA/ops
+	do
+		if [[ -d $_ops_candidate/.stfolder ]]
+		then
+			ops_dir=$_ops_candidate
+			break
+		fi
+	done
+	unset _ops_candidate
+fi
+
+# Callers must handle an unresolved $ops_dir.
+export ops_dir

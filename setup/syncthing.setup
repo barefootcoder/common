@@ -37,3 +37,58 @@ in browser:
 			Advanced:
 				File Pull Order: Smallest First
 
+
+		# ---------------------------------------------------------------
+		# THE `ops` FOLDER IS DIFFERENT FROM ALL THE ONES ABOVE.  Set it
+		# up too, on every machine, including receive-only peers.
+		#
+		# It carries the ai-alerts alert + heartbeat files, which is how
+		# any box raises an alert about itself and how a missed job gets
+		# noticed at all.  A new machine without it is silently unmonitored,
+		# and a retired machine's jobs are silently unwatched until their
+		# lines in ai-alerts/jobs.conf are re-homed to the new box.
+		#
+		# Full design + rationale:
+		#   aidoc/projects/home-network/ai-alerts/README.md
+		# Migration checklist when replacing a machine:
+		#   aidoc/projects/home-network/ai-alerts/jobs.conf
+		#
+		# Four ways it differs, all deliberate:
+		#   1. ID is bare `ops`, NOT `export-ops`.  Do not "fix" this to
+		#      match the convention above: the ID must be identical on
+		#      every device or the folder will not join the mesh.
+		#   2. Send & Receive on EVERY node, even ones that are receive-only
+		#      for data (Nakama, and Graymoor when it lands).  A node that
+		#      cannot write here cannot report its own problems.
+		#   3. File Versioning: None.  This is ephemeral state; versioning
+		#      it is pure noise.
+		#   4. The path is per-host rather than always /export/<name>:
+		#         Haven, Avalir      /export/ops
+		#         Zadash             /srv/ops
+		#         Nakama             /share/CACHEDEV1_DATA/ops
+		#                            (add it as /shares/ops -- that is the
+		#                             container's mapping; NEVER mkdir
+		#                             /share/ops, which is a 16MB tmpfs)
+		#         Graymoor           TBD
+		#
+		# mkdir the path BEFORE adding the folder, so ownership is yours
+		# rather than whatever Syncthing decides to create it as.  Seed it
+		# with alerts/ and heartbeats/ on the first node only; the rest sync
+		# down.  Then confirm with:
+		#   aidoc/projects/home-network/ai-alerts/bin/ai-alert-check -d
+		#
+		# No GUI needed if the box is headless or its GUI binds to
+		# 127.0.0.1 (Zadash does).  Over ssh:
+		#   syncthing cli show pending folders
+		#   syncthing cli config folders add-json '<folder json>'
+		# On Nakama, prefix those with:
+		#   /share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker exec syncthing
+		# ---------------------------------------------------------------
+	Add Folder (ops)
+		General:
+			Label: ops
+			ID: ops
+			Path: <per-host, see above>
+		Advanced:
+			Folder Type: Send & Receive
+			File Versioning: None

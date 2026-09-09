@@ -1,0 +1,226 @@
+#! /bin/bash
+
+# Evaluates heartbeats against jobs.conf and raises or clears staleness alerts.
+# Runs from cron on ONE designated host (see jobs.conf).  All the thinking in this
+# system happens here, so that the launch-time read path stays a glob and a stat.
+# See aidoc/projects/home-network/ai-alerts/README.md.
+
+ME=$(basename $0)
+here=$(cd $(dirname $0) && pwd)
+
+. $(dirname $0)/ai-ops-dir
+
+if [[ ! $ops_dir ]]
+then
+	echo "$ME: cannot find the ops share on $(hostname -s): is it set up on this box?" >&2
+	echo "$ME: see aidoc/projects/home-network/ai-alerts/README.md" >&2
+	exit 1
+fi
+: ${registry:=$here/../jobs.conf}
+# How long an AI alert may sit unresolved before it also becomes a HUMAN alert.
+: ${escalate_after:=3d}
+
+alert=$here/ai-alert
+heartbeat=$here/ai-heartbeat
+
+usage()
+{
+	cat >&2 <<-EOF
+		usage: $ME [-n]
+		    -n : dry run; report what it would raise or clear, change nothing
+
+		Env: ops_dir (default: autodetected), registry (default <project>/jobs.conf)
+	EOF
+	exit 2
+}
+
+noaction=
+while getopts 'nh' opt
+do
+	case $opt in
+		n)	noaction=1	;;
+		*)	usage		;;
+	esac
+done
+
+to-seconds()
+{
+	local spec=$1
+	local n=${spec%[smhd]}
+	local suffix=${spec#$n}
+
+	[[ $n =~ ^[0-9]+$ ]] || return 1
+	case $suffix in
+		s)	echo $n				;;
+		m)	echo $((n * 60))	;;
+		h)	echo $((n * 3600))	;;
+		d)	echo $((n * 86400))	;;
+		*)	return 1			;;
+	esac
+}
+
+human-age()
+{
+	local s=$1
+	if [[ $s -ge 86400 ]]
+	then
+		echo "$((s / 86400))d $(( (s % 86400) / 3600 ))h"
+	elif [[ $s -ge 3600 ]]
+	then
+		echo "$((s / 3600))h $(( (s % 3600) / 60 ))m"
+	else
+		echo "$((s / 60))m"
+	fi
+}
+
+raise()
+{
+	local check=$1 message=$2 context=$3
+	if [[ $noaction ]]
+	then
+		echo "would RAISE $check: $message"
+	else
+		$alert raise "$check" "$message" "$context"
+	fi
+}
+
+clear-alert()
+{
+	local check=$1
+	if [[ $noaction ]]
+	then
+		[[ -f $ops_dir/alerts/$(hostname -s)/$check.json ]] && echo "would CLEAR $check"
+	else
+		$alert clear "$check"
+	fi
+}
+
+if [[ ! -f $registry ]]
+then
+	raise registry-missing "no job registry at $registry, so NOTHING is being monitored" \
+			"load the ai-alerts project"
+	exit 1
+fi
+
+now=$(date +%s)
+declare -A registered
+bad_lines=()
+
+while read -r job host max_age context
+do
+	[[ $job && ${job:0:1} != '#' ]] || continue
+
+	max_seconds=$(to-seconds $max_age) || { bad_lines+=("$job ($max_age)"); continue; }
+	registered[$host/$job]=1
+
+	# The monitor does not police its own heartbeat: it cannot meaningfully report
+	# that it failed to run.  That job belongs to `ai-alert-check`'s sentinel.  It
+	# stays registered anyway, because the registry is the migration checklist and
+	# the monitor has to move too.
+	if [[ $job == ai-alert-monitor ]]
+	then
+		if [[ $host != $(hostname -s) ]]
+		then
+			raise monitor-host-mismatch \
+					"jobs.conf says $job runs on $host, but it is running on $(hostname -s)" \
+					"either the registry or the cron placement is wrong; load the ai-alerts project"
+		else
+			clear-alert monitor-host-mismatch
+		fi
+		continue
+	fi
+
+	beat=$ops_dir/heartbeats/$host/$job.json
+
+	if [[ ! -f $beat ]]
+	then
+		raise heartbeat-$job "$host: $job has NEVER reported a success" "$context"
+		continue
+	fi
+
+	last=$(sed -n 's/.*"last_success"[ ]*:[ ]*\([0-9]*\).*/\1/p' $beat | head -1)
+	[[ $last ]] || last=$(date -r $beat +%s 2>/dev/null)
+
+	if [[ ! $last ]]
+	then
+		raise heartbeat-$job "$host: $job heartbeat is unreadable ($beat)" "$context"
+		continue
+	fi
+
+	age=$((now - last))
+	if [[ $age -gt $max_seconds ]]
+	then
+		raise heartbeat-$job \
+				"$host: $job last succeeded $(human-age $age) ago (max $max_age)" "$context"
+	else
+		clear-alert heartbeat-$job
+	fi
+done < $registry
+
+if [[ ${#bad_lines[@]} -gt 0 ]]
+then
+	raise registry-unparseable "bad max_age in jobs.conf: ${bad_lines[*]}" \
+			"those jobs are NOT being monitored; load the ai-alerts project"
+else
+	clear-alert registry-unparseable
+fi
+
+shopt -s nullglob
+orphans=()
+for beat in $ops_dir/heartbeats/*/*.json
+do
+	host=$(basename $(dirname $beat))
+	job=$(basename $beat .json)
+	[[ ${registered[$host/$job]} ]] || orphans+=("$host/$job")
+done
+
+if [[ ${#orphans[@]} -gt 0 ]]
+then
+	raise heartbeat-orphans \
+			"${#orphans[@]} unregistered heartbeat(s): ${orphans[*]}" \
+			"a job may have moved hosts without jobs.conf catching up; load the ai-alerts project"
+else
+	clear-alert heartbeat-orphans
+fi
+
+# An alert nobody has resolved in $escalate_after is promoted to the URGENT popup too.
+# The marker lands on THIS host, which is the one Haven's `monitor-notifications`
+# already polls.
+escalate_seconds=$(to-seconds $escalate_after)
+human_marker=/tmp/$ME-notification-$(hostname -s).json
+stale_alerts=()
+
+for file in $ops_dir/alerts/*/*.json
+do
+	first=$(sed -n 's/.*"first_seen"[ ]*:[ ]*\([0-9]*\).*/\1/p' $file | head -1)
+	[[ $first ]] || continue
+	if [[ $((now - first)) -gt $escalate_seconds ]]
+	then
+		stale_alerts+=($(basename $file .json))
+	fi
+done
+
+if [[ ${#stale_alerts[@]} -gt 0 ]]
+then
+	if [[ $noaction ]]
+	then
+		echo "would ESCALATE to the URGENT popup: ${stale_alerts[*]}"
+	else
+		printf '{ "message": "%s: %s alert(s) unresolved over %s: %s" }\n' \
+				"$ME" "${#stale_alerts[@]}" "$escalate_after" "${stale_alerts[*]}" > $human_marker
+	fi
+elif [[ $noaction ]]
+then
+	[[ -f $human_marker ]] && echo "would DE-ESCALATE (clear the popup marker)"
+else
+	rm -f $human_marker
+fi
+
+# Last, so its freshness attests to a COMPLETED pass rather than merely a started
+# one.  `ai-alert-check` stats this file to decide whether "no alerts" is credible.
+if [[ $noaction ]]
+then
+	echo "would record own heartbeat (sentinel)"
+else
+	$heartbeat ai-alert-monitor
+fi

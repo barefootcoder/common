@@ -11,19 +11,17 @@
 # ../handoff:nakama-tmpfs-shadowing.md.
 #
 # Read-only.  Silent when everything is fine, so it suits a cron slot.  On a
-# problem it prints a report and drops the notification marker that
-# `monitor-notifications` turns into the URGENT popup; a clean run clears it.
-# An unreachable NAS is reported but does not raise the popup, since that is
-# usually transient and the backup jobs alert on it themselves.  A REFUSED KEY
-# is different and does raise it: it persists until someone logs in with a
-# password, and it blinds this check for as long as it lasts.
+# problem it prints a report and raises an AI alert; a clean run clears it and records
+# a heartbeat.  An unreachable NAS raises nothing, being usually transient and alerted
+# on by the backup jobs themselves.  A REFUSED KEY does alert: it persists until
+# someone logs in with a password, and it blinds this check for as long as it lasts.
 
 set -u
 ME=${0##*/}
 
 NAKAMA=nakama
 SSH_TIMEOUT=12
-MARKER=/tmp/$ME-notification-$(hostname -s).json
+AI_BIN=$HOME/common/aidoc/projects/home-network/ai-alerts/bin
 VERBOSE=0
 
 usage()
@@ -68,7 +66,12 @@ cd /share/CACHEDEV1_DATA || exit 9
 for dir in */
 do
     name=${dir%/}
-    [ "$name" = 'lost+found' ] && continue
+    # `ops` is deliberately not a registered QTS share and is reached only by its full
+    # CACHEDEV1_DATA path, so it needs no /share/ops symlink.  Do not "fix" that by
+    # creating one: unregistered symlinks vanish every reboot, as `homes` keeps proving.
+    case $name in
+        'lost+found'|ops) continue ;;
+    esac
 
     entry=/share/$name
     if [ ! -L "$entry" ] && [ ! -e "$entry" ]
@@ -111,7 +114,7 @@ then
     case $(< "$ssh_err") in
         *'Permission denied'*|*'Too many authentication failures'*|*'Host key verification failed'*)
             echo "$ME: this is not transient; see '$ME --help'" >&2
-            printf '{ "message": "%s: %s refused our SSH key" }\n' "$ME" "$NAKAMA" > $MARKER
+            $AI_BIN/ai-alert raise "$ME" "$NAKAMA refused our SSH key" "load the nas-sync project"
             exit 3
             ;;
     esac
@@ -128,7 +131,8 @@ then
         echo "$report"
         echo "$ME: all shares OK"
     fi
-    rm -f $MARKER
+    $AI_BIN/ai-alert clear "$ME"
+    $AI_BIN/ai-heartbeat "$ME"
     exit 0
 fi
 
@@ -140,5 +144,5 @@ echo 'Fix: remove the tmpfs directory and restore the relative symlink, e.g.'
 echo '  ln -s CACHEDEV1_DATA/<name> /share/<name>'
 echo 'See aidoc/projects/home-network/nas-sync/handoff:nakama-tmpfs-shadowing.md'
 
-printf '{ "message": "%s: %s share(s) shadowed onto tmpfs" }\n' "$ME" "$count" > $MARKER
+$AI_BIN/ai-alert raise "$ME" "$count share(s) shadowed onto tmpfs on $NAKAMA" "load the nas-sync project"
 exit 1

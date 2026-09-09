@@ -520,6 +520,12 @@ script's bare name.
 - **`~/common/setup/`**: step-by-step instruction files (notes, not scripts) for
   provisioning fresh or restored machines — `home-dir.setup`, `laptop.setup`,
   `root-prep.setup`, `local-packages.setup`, etc.
+- **Setting up or replacing a machine? Set up the `ops` Syncthing share too.** It
+  carries the [ai-alerts](ai-alerts/README.md) alert and heartbeat files, so a new box
+  without it is silently unmonitored, and a retired box's jobs stay unwatched until
+  their lines in [ai-alerts/jobs.conf](ai-alerts/jobs.conf) are re-homed. It is
+  configured unlike every other share here, so follow `setup/syncthing.setup` rather
+  than copying a sibling.
 - **`/var/install/`**: host-local stash (NOT Syncthing-synced — it's outside
   `/export` and `~`) of installers and artifacts referenced by those
   instructions: font archives (`Inconsolata.zip`, installed via `bin/addfont`),

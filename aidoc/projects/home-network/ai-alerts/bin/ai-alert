@@ -1,0 +1,95 @@
+#! /bin/bash
+
+# Raises, clears, and lists AI alerts: the notification channel aimed at agents
+# rather than at the user.  See aidoc/projects/home-network/ai-alerts/README.md.
+#
+# Identity is (host, check), never a timestamp, so raising is idempotent and
+# clearing is a delete.
+
+ME=$(basename $0)
+
+. $(dirname $0)/ai-ops-dir
+
+if [[ ! $ops_dir ]]
+then
+	echo "$ME: cannot find the ops share on $(hostname -s): is it set up on this box?" >&2
+	echo "$ME: see aidoc/projects/home-network/ai-alerts/README.md" >&2
+	exit 1
+fi
+alert_dir=$ops_dir/alerts/$(hostname -s)
+
+usage()
+{
+	cat >&2 <<-EOF
+		usage: $ME raise <check> <message> [context]
+		       $ME clear <check>
+		       $ME list
+
+		    check   : short slug naming the check, unique per host (e.g. sync-hist-to-nas)
+		    message : what is wrong, in one line
+		    context : optional hint for the agent picking this up (e.g. "load the nas-sync project")
+
+		Env: ops_dir (default: autodetected)
+	EOF
+	exit 2
+}
+
+# Only what JSON actually forbids raw.
+json-escape()
+{
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' | tr -d '\000-\010\013\014\016-\037'
+}
+
+do-raise()
+{
+	local check=$1 message=$2 context=$3
+	local file=$alert_dir/$check.json
+	local now=$(date +%s)
+	local first=$now
+
+	# A re-raise must not reset the clock: an alert that keeps re-raising is
+	# exactly the one whose true age matters.
+	if [[ -f $file ]]
+	then
+		local seen=$(sed -n 's/.*"first_seen"[ ]*:[ ]*\([0-9]*\).*/\1/p' $file | head -1)
+		[[ $seen ]] && first=$seen
+	fi
+
+	mkdir -p $alert_dir
+	cat > $file <<-EOF
+		{
+		  "check": "$(json-escape "$check")",
+		  "host": "$(hostname -s)",
+		  "message": "$(json-escape "$message")",
+		  "context": "$(json-escape "$context")",
+		  "first_seen": $first,
+		  "last_seen": $now,
+		  "first_seen_human": "$(date -d @$first '+%F %T' 2>/dev/null || date '+%F %T')"
+		}
+	EOF
+}
+
+action=$1
+shift 2>/dev/null
+
+case $action in
+	raise)
+		[[ $# -ge 2 ]] || usage
+		do-raise "$1" "$2" "$3"
+		;;
+	clear)
+		[[ $# -ge 1 ]] || usage
+		# Absent is the desired state, so clearing a non-alert is a success.
+		rm -f $alert_dir/$1.json
+		;;
+	list)
+		shopt -s nullglob
+		for file in $ops_dir/alerts/*/*.json
+		do
+			echo "$file"
+		done
+		;;
+	*)
+		usage
+		;;
+esac

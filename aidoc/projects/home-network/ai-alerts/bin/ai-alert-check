@@ -1,0 +1,135 @@
+#! /bin/bash
+
+# The launch-time read path for AI alerts, called by the `claude` wrapper.  See
+# aidoc/projects/home-network/ai-alerts/README.md.
+#
+# Presence-only by design: a file existing in alerts/ IS an alert.  All evaluation
+# happens in cron (`ai-alert-monitor`), never at read time.
+
+ME=$(basename $0)
+
+. $(dirname $0)/ai-ops-dir
+# The monitor runs every 15 minutes; three misses is dead, not just unlucky.
+: ${sentinel_max_age:=2700}
+
+alerts=$ops_dir/alerts
+
+usage()
+{
+	cat >&2 <<-EOF
+		usage: $ME [-d]
+		    -d : report whether the alert system is set up on this machine, and exit
+
+		Exit: 0 all clear, 1 alerts waiting, 2 channel broken.
+		Env: ops_dir (default: autodetected), sentinel_max_age (default 2700)
+	EOF
+	exit 2
+}
+
+while getopts 'dh' opt
+do
+	case $opt in
+		d)	if [[ $ops_dir && -d $alerts ]]
+			then
+				echo "$ME: ok, $alerts exists"
+				exit 0
+			else
+				echo "$ME: NOT SET UP on $(hostname -s): no ops share found here" >&2
+				exit 2
+			fi
+			;;
+		*)	usage
+			;;
+	esac
+done
+
+# An unreadable alerts dir must never read as "no alerts".
+if [[ ! $ops_dir || ! -d $alerts ]]
+then
+	echo "AI-ALERT CHANNEL BROKEN: no ops share on $(hostname -s) (not synced, or never set up here)" >&2
+	exit 2
+fi
+
+shopt -s nullglob
+files=($alerts/*/*.json)
+
+# Glob for the sentinel rather than naming the monitor's host: hardcoding it would
+# silently report a broken channel forever the day the monitor moves boxes.
+sentinels=($ops_dir/heartbeats/*/ai-alert-monitor.json)
+
+# "No alerts" is only believable on positive evidence that something was recently
+# looking.
+if [[ ${#sentinels[@]} == 0 ]]
+then
+	echo "AI-ALERT CHANNEL BROKEN: no ai-alert-monitor heartbeat under $ops_dir/heartbeats" >&2
+	echo "  (the monitor has never run, or ops/ is not syncing to this machine)" >&2
+	exit 2
+fi
+
+now=$(date +%s)
+newest=0
+for sentinel in ${sentinels[@]}
+do
+	mtime=$(date -r $sentinel +%s 2>/dev/null) || continue
+	[[ ${mtime:-0} -gt $newest ]] && newest=$mtime
+done
+
+age=$((now - newest))
+
+if [[ $newest == 0 || $age -gt $sentinel_max_age ]]
+then
+	echo "AI-ALERT MONITOR IS DEAD: last completed a pass $((age / 60))m ago" >&2
+	echo "  Heartbeats are not being evaluated, so an empty alert list means nothing." >&2
+	exit 2
+fi
+
+# Two hosts running the monitor would race to write the same alert paths.
+[[ ${#sentinels[@]} -gt 1 ]] && \
+	echo "warning: ${#sentinels[@]} hosts are running ai-alert-monitor; only one should" >&2
+
+[[ ${#files[@]} == 0 ]] && exit 0
+
+echo
+echo "*** ${#files[@]} AI alert(s) pending ***"
+
+# Oldest first: the longest-ignored alert is the one that most needs reading.
+sorted=()
+while read -r _first path
+do
+	sorted+=($path)
+done < <(
+	for file in ${files[@]}
+	do
+		echo "$(sed -n 's/.*"first_seen"[ ]*:[ ]*\([0-9]*\).*/\1/p' $file | head -1) $file"
+	done | sort -n
+)
+
+for file in ${sorted[@]}
+do
+	# Cheap field extraction: we wrote this JSON ourselves, one field per line.
+	host=$(sed -n 's/.*"host"[ ]*:[ ]*"\(.*\)".*/\1/p' $file | head -1)
+	check=$(sed -n 's/.*"check"[ ]*:[ ]*"\(.*\)".*/\1/p' $file | head -1)
+	message=$(sed -n 's/.*"message"[ ]*:[ ]*"\(.*\)".*/\1/p' $file | head -1)
+	context=$(sed -n 's/.*"context"[ ]*:[ ]*"\(.*\)".*/\1/p' $file | head -1)
+	first=$(sed -n 's/.*"first_seen"[ ]*:[ ]*\([0-9]*\).*/\1/p' $file | head -1)
+
+	days=$(( (now - ${first:-$now}) / 86400 ))
+	# Age is the back-pressure: a stale-unresolved alert must get louder, not quieter.
+	if [[ $days -ge 7 ]]
+	then
+		age_note="  [UNRESOLVED ${days}d]"
+	elif [[ $days -ge 1 ]]
+	then
+		age_note="  [${days}d]"
+	else
+		age_note=
+	fi
+
+	echo "  - $host/$check: $message$age_note"
+	[[ $context ]] && echo "      -> $context"
+done
+echo
+echo "Tell your agent to address one, or carry on and it will be here next launch."
+echo
+
+exit 1

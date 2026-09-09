@@ -143,6 +143,32 @@ sub _vkey
 	sprintf '%05d.%05d.%05d', $p[0]||0, $p[1]||0, $p[2]||0;
 }
 
+# Surface anything the ai-alerts system has pending, at the one moment starting agent
+# work is convenient.  Three traps here, each of which someone would otherwise "fix"
+# back: `no autodie`, because the checker signals through exit status (1 = alerts, 2 =
+# broken channel) and autodie would take the launch down with it; a hard `timeout`, so
+# a wedged `ops` share cannot stop claude starting; and the pause, which the tmux exec
+# below makes necessary, firing only on exit 1 and only on a tty so a broken channel
+# cannot hold launches hostage and `claude -p` never blocks.  CLAUDE_SKIP_ALERTS=1
+# bypasses.
+unless ($ENV{CLAUDE_SKIP_ALERTS})
+{
+	my $checker = glob('~/common/aidoc/projects/home-network/ai-alerts/bin/ai-alert-check');
+	if (-x $checker)
+	{
+		my $rc;
+		{
+			no autodie 'system';
+			$rc = system 'timeout', '5', $checker;
+		}
+		if (defined $rc and ($rc >> 8) == 1 and -t STDIN)
+		{
+			print 'Press Enter to continue (alerts stay pending until they are fixed) ';
+			my $ignored = <STDIN>;
+		}
+	}
+}
+
 # Wrap Claude in tmux to absorb TUI redraws.
 # tmux maintains an internal screen grid and only forwards diffs to the outer
 # terminal (screen), which dramatically reduces the visible repaint churn

@@ -71,15 +71,18 @@ EOF
     fi
 }
 
+# Timeouts are generous because Zadash's ssh handshake measures ~10.5s (spent in auth
+# negotiation, not the connection), so the former `timeout 8` reported it DOWN every
+# time.  Nearly free: a host that is really absent fails in ~0.01s.
 host_up()   # host  -> 0 if reachable
 {
     local host=$1
     [[ $host == "$THIS_HOST" ]] && return 0
     if [[ $host == nakama ]]
     then
-        timeout 8 ssh -p 2322 -o BatchMode=yes -o ConnectTimeout=5 nami@nakama true 2>/dev/null
+        timeout 20 ssh -p 2322 -o BatchMode=yes -o ConnectTimeout=15 nami@nakama true 2>/dev/null
     else
-        timeout 8 ssh -o BatchMode=yes -o ConnectTimeout=5 "$host" true 2>/dev/null
+        timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=15 "$host" true 2>/dev/null
     fi
 }
 

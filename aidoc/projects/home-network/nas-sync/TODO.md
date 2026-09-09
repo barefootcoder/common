@@ -9,7 +9,91 @@ This TODO is deliberately separate from `home-network/TODO.md` so NAS-sync work
 doesn't churn that hot, multi-agent file. **Put new NAS-sync deferred work
 here, not there.**
 
+## NEXT GOAL: roadmap P4, the Nakama -> B2 sync
+
+Chosen by the user 2026-09-09: **when they next say "let's work on the next todo" for
+this project, this is it.**
+
+It matters most because **there is no ongoing offsite backup at all right now**: the
+fire-evac upload was one-time, so everything changed on Nakama since exists only on that
+single non-RAID drive.
+
+**Start with the blocker, not the cron.** The ⛔ item below is only half solved: Zadash
+now ships **only** `.stversions`, so no *new* live mirror arrives, but the **~307G
+already in Nakama's `sync_hist` is untouched** and a naive `rclone sync` would ship all
+of it offsite. Clear that first (it also buys back ~307G on a volume at 81%), then
+install the cron with a filter that keeps B2's `sync_hist` pure history by construction.
+
+Settle two things before the first run: the per-share `sync` vs `copy` decision (D9 in
+[b2-consolidation-plan.md](b2-consolidation-plan.md)), and tiering asymmetry, since
+`rclone sync` would delete anything deliberately made B2-only.
+
 ## Outstanding
+
+- **anytime (small)**: **`bin/whats-next` now takes ~16s, up from ~5s.** Its probe
+  timeout had to go to 20s because Zadash's ssh handshake takes ~10.5s and the old
+  `timeout 8` reported it DOWN every time. Correct beats fast, so the fix stands, but
+  the five probes run **sequentially**: running them in parallel would make the total
+  the slowest host rather than the sum, putting this back near 11s at no cost in
+  accuracy. Worth doing if the wait grates. _(added 2026-09-09)_
+
+- **⛔ URGENT (found 2026-09-08): the Zadash -> NAS version-history rsync has been dead
+  for ~18 months, silently.** `local/zadash/bin/sync-hist-to-nas` still targets
+  `taaveren:/volume1/sync_hist` (<taaveren-lan-ip>), the decommissioned Synology. It runs
+  nightly at 01:37 per `conf/crontab/zadash.cron`, fails in ~3 seconds with `No route to
+  host`, and writes that into `/var/log/rsync/` where nobody looks. **444 failed runs;
+  last success 2025-03-17.** Nakama's `/share/sync_hist` is frozen to match: its
+  top-level folders are stamped 2023 to 2025.
+
+  **Why this outranks everything else open here:** all file version history now exists on
+  **exactly one box**, and that box is the one the README calls unreliable hardware, at
+  88% full (112G avail). `sync_hist`'s documented redundancy (authority + Nakama + B2)
+  has been a single copy since 2025-03-17. It also means the B2 dedup work and the "make
+  `sync_hist` be ONE thing" item below were both reasoning from Nakama and B2 figures
+  that are really an 18-month-old snapshot.
+
+  **Measured 2026-09-08.** Zadash `/srv/sync_hist` is 649G, of which `.stversions` is
+  ~215G: `backup` 94502M, `personal` 65031M, `work` 37024M, `music` 21589M, `rpg` 1216M,
+  `proj` 712M, `camera` 22M. The remaining ~434G is live mirror, i.e. precisely what the
+  item below wants to stop shipping. Nakama has 554.7G free.
+
+  **The fix is the design already agreed 2026-07-29**, so do it as one change:
+  1. Repoint the script at `nakama:/share/CACHEDEV1_DATA/sync_hist`, port 2322, user
+     `nami`. Verified 2026-09-08 that Zadash's own key authenticates there under
+     `IdentityAgent=none`, i.e. the way cron will, so no key work is needed.
+  2. Send **only** the `.stversions` subtrees (~215G, against ~202G already on Nakama),
+     never the live mirror.
+  3. **Make failure loud.** A silent 3-second failure into an unread log is the real root
+     cause of an 18-month outage; a job that cannot reach its destination should alert
+     the way `bin/purple-snapshot` and `bin/nakama-share-check` do.
+
+  **RESOLVED 2026-09-08: version history reaches the NAS again.**
+  `local/zadash/bin/sync-hist-to-nas` now targets Nakama, ships only `.stversions`, and
+  takes `-n` for a dry run. The catch-up moved **14,362 files / 25.02 GB in 37 minutes**
+  at ~11.3 MB/s, matching the 10.4 MB/s measured beforehand; Nakama went 554.7G to
+  531.3G free. `backup` needed nothing, already identical at 41,142 files.
+
+  **A property worth keeping:** post-transfer, Nakama holds at or above Zadash's file
+  count in every folder (`personal` 11,203 vs 10,518, and so on). The surplus is correct
+  and **must not be "fixed"**: the job never passes `--delete`, so Nakama accumulates
+  every version Zadash ever wrote, including ones its *staggered* versioning has since
+  thinned (staggered thins by density even at `maxAge=0`). That makes the NAS copy a
+  strict superset of the authority box's own history. **Never add `--delete` here.**
+
+  **Alerting, done 2026-09-09.** Migrated to the
+  [ai-alerts](../ai-alerts/README.md) channel and registered in `jobs.conf` as
+  `zadash`/`26h`, so it is covered on both axes: a run that fails alerts itself, and a
+  run that stops happening at all goes stale and gets raised by the monitor.
+
+  Proven rather than assumed, by pointing it at an unreachable NAS and watching the
+  alert appear, then clear itself on the next real run. A dry run deliberately does
+  **not** stamp the heartbeat, so `-n` cannot mark the job healthy on the strength of a
+  test.
+
+  **This supersedes the earlier plan to add a `monitor-notifications zadash` line** to
+  `conf/crontab/haven.cron`: Haven never needs to poll Zadash for markers now. Do not do
+  both.
+  _(added 2026-09-08 while looking for the next-most-pressing task; alerting 2026-09-09)_
 
 - **anytime**: **Finish roadmap P2b: Haven's `/var/tmp` is down to 14 G, not the
   target < 5 G.** The 60 G `synology-camera` chunk was reclaimed 2026-08-31 (see
@@ -23,137 +107,6 @@ here, not there.**
   deleting by hand. Note `sandbox-test` and `braavos-backup` may be plain cruft
   rather than data (cf. the existing "both are cruft, not data" entry below).
   _(added 2026-08-31 after reclaiming the camera staging dir)_
-
-- **anytime (a design question, not a task: we may not be able to fix it, but
-  let's not just suffer forever)**: **make Nakama's `/share/homes` survive a
-  reboot, or stop depending on it for SSH key auth.** Established 2026-08-27
-  (see [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md)):
-  `/share` is a 16 MB tmpfs, QTS rebuilds share symlinks at boot only for shares
-  in its registry, and `homes` is the one share not in it. So **every** Nakama
-  reboot drops `/share/homes`, which takes `~/.ssh/authorized_keys` with it and
-  locks out key auth until someone logs in with a password and runs
-  `../nakama-firmware-fix`. Four occurrences so far (Nov 2025, 2026-06-20,
-  2026-08-26, 2026-09-05). It is also self-masking: the lockout disables
-  `bin/nakama-share-check`, the very thing that would report it.
-
-  **2026-09-06: FIXED and verified against a controlled reboot.** Timeline:
-
-      00:34:41  boot
-      00:35:17  QTS rebuilds the 12 registry symlinks (+36s)
-      00:39:00  our cron restores `homes` (+4m19s)
-      00:39:03  key auth works again
-
-  The lockout now self-heals with no human involvement, but the window is
-  **~4.3 minutes, not 60 s**, because `crond` starts late in the QTS boot. That
-  is inside every consumer of the NAS (`purple-snapshot` at 03:00,
-  `nakama-share-check` every 4 h), so it is fine: just do not call it instant.
-
-  1. **Self-heal cron (primary, CONFIRMED WORKING).** In the persistent
-     `/etc/config/crontab`:
-
-         * * * * * [ -L /share/homes ] || [ -e /share/homes ] || /bin/ln -s CACHEDEV1_DATA/homes /share/homes
-
-     The `-e` arm refuses to act if something real (a tmpfs directory) is
-     squatting the path, leaving that case to `bin/nakama-share-check` rather
-     than nesting a symlink inside it. Reload with
-     `crontab /etc/config/crontab && /etc/init.d/crond.sh restart`.
-  2. **Key auth decoupled from `/share/homes`: TRIED, DOES NOT WORK, do not
-     retry this route.** `/etc/config/ssh/authorized_keys/nami` holds a
-     root-owned key copy and that path **does** authenticate (proven with a
-     throwaway sshd on port 2323 reading keys only from there), but an
-     `AuthorizedKeysFile` directive added to `sshd_user_config` was still absent
-     from the assembled `/etc/config/ssh/sshd_config` after the reboot: QTS's
-     boot-time assembly honours only `AllowUsers`. Leftovers are inert.
-
-  **`/etc/ssh/sshd_config` is a decoy**: the live daemon runs
-  `/usr/sbin/sshd -f /etc/config/ssh/sshd_config -p 2322`. `/etc` is a ramdisk;
-  `/etc/config` symlinks to the persistent `/mnt/HDA_ROOT/.config`, so anything
-  written under `/etc/config` survives. The registry that drives the boot-time
-  rebuild is `/etc/config/smb.conf`'s share stanzas: 12 stanzas, 12 rebuilt
-  symlinks, and `homes` has none. The home-folders feature appears simply off
-  (`grep -i home` over `uLinux.conf` returns nothing).
-
-  **Passwordless sudo can never persist, and Issue 2 was misfiled the same way.**
-  `/usr/etc/sudoers` is on `/`, a ramdisk, so every reboot reverts it to
-  `%administrators ALL=(ALL) ALL`. Now also self-healing via
-  `/etc/config/nakama-sudoers-selfheal.sh`, a second crontab line, verified by
-  reverting `sudoers` by hand and watching cron restore it in ~5 s. **Why a
-  script and not an inline command: cron treats an unescaped `%` as a newline**
-  and would mangle `%administrators`. Remaining exposure is a firmware update
-  rewriting `/etc/config/crontab`; `bin/nakama-share-check` is the backstop.
-
-  **Trap that produced a confidently wrong theory:** Syncthing's `connection
-  reset by peer` timestamps do **not** mark when a peer went away. An abrupt
-  power loss sends no FIN, so peers' sockets sit open unaware; what they log is
-  the RST from the returning box's fresh TCP stack rejecting the stale
-  connection. The reset marks the peer's **return**. Get `uptime` from the box
-  instead.
-
-  Baseline, so it is not re-investigated as a suspicious change: firmware is
-  **5.2.7 / 20251024** and sshd greets as **`OpenSSH_10.0p2`**, which is what
-  QTS 5.2.7 ships.
-
-  Candidates below are superseded by the fix above, kept for the reasoning:
-  1. **Register `homes` the way `incrementals` was registered** (2026-08-12, and
-     confirmed working through the 2026-08-26 reboot). Tempting, but `homes` is
-     not an ordinary share: it is the Samba home root
-     (`template homedir = /share/homes/DOMAIN=%D/%U`), so it may not be
-     registerable through the same web-UI path, and forcing it could confuse
-     QNAP's home-folders feature. Look first at whether the **home-folders feature
-     is simply switched off**, since that would explain why nothing rebuilds it.
-  2. **Move `authorized_keys` out of the home directory**: sshd's
-     `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`. Removes the dependency
-     entirely, but QTS regenerates `/etc/` from its config partition at boot, so
-     this may not survive either -- and if it survives a reboot but not a firmware
-     update, we have traded one recurrence for a rarer, more confusing one. Verify
-     persistence across an actual reboot before trusting it.
-  3. **Recreate the symlink at boot from outside**: a QNAP autorun script
-     (`/mnt/HDA_ROOT/autorun.sh`, which QTS does run at boot and does persist), or
-     failing that a short retry loop on Avalir that fixes it via a password-less
-     path. Ugly, but it is the option that does not depend on QTS cooperating.
-  4. **Accept it and make it cheap**: leave the lockout, but make it *loud and
-     self-explaining* rather than a misattributed popup. Partly done already by
-     the monitoring fixes in this file's sibling item, so the residual cost is one
-     interactive password run per reboot. Given Nakama reboots roughly a few times
-     a year, this may honestly be the right answer.
-
-  Whatever the outcome, **record it here rather than re-deriving it next time**:
-  three sessions have now diagnosed this from scratch, twice blaming firmware
-  updates. _(added 2026-08-27 at the user's request, after the third occurrence)_
-
-- **2026-08-26 (SOAK ENDS: Phase B purge for `zadash/` AND `avalir/`)** -- Phase A ran
-  on **2026-07-27**, the first deletions under the invariant-#3 exception. Both sets are
-  currently **hidden but retained**, so storage has NOT dropped and both are still
-  reversible until purged.
-
-  | Prefix | Hidden | Manifest | Deliberately left behind |
-  |---|---|---|---|
-  | `zadash/` | 8,094 obj / 40.8G | `zadash.manifest` | 55 obj / 14.7G (26 unhashed survivor, 29 no Nakama-held survivor) |
-  | `avalir/` | 46,925 obj / 70.4G | `avalir-full.manifest` | 11,793 obj / 1.6G (`unproven_survivor_absent`) |
-
-  On or after this date, per prefix:
-  ```
-  b2-dup-prune --noaction --phase B --manifest <d>/<name>.manifest --allow-prefix barefoot-common/<prefix>
-  b2-dup-prune            --phase B --manifest <d>/<name>.manifest --allow-prefix barefoot-common/<prefix>
-  ```
-  Phase B is **irreversible**. It refuses to run if any hidden version under the prefix
-  is absent from the manifest, which is what stops it taking collateral history. Both
-  prefixes had zero superseded versions beforehand, so everything hidden there is ours.
-  Manifests and listings live in `/var/tmp/b2-dedup-20260725/` on Avalir; if that is
-  gone, regenerate per [b2-consolidation-plan.md](b2-consolidation-plan.md) stages 1-2.
-
-  **`avalir/`'s 1.6G remainder resolves itself:** those survivors are on Nakama but not
-  yet uploaded to B2, so re-verifying after the first Phase 4 sync should promote them
-  to `proven`. Don't force them. _(added 2026-07-27)_
-
-- ~~**DONE 2026-07-29**~~ -- Phase B purge of the `nakama/` shares and `zadash/`. The soak
-  was compressed from 30 days to ~1 day by user decision, on the strength of the evidence
-  (0 skipped across all 5,075,372 objects, every survivor verified). **1,694.78G
-  permanently reclaimed**: `nakama/` 1,818.13G -> 164.19G, `zadash/` 55.50G -> 14.66G.
-  Bucket ~$30.1/mo -> ~$19.9/mo. `archive` took 20.3 hours at ~44 versions/sec.
-  A Phase B pilot on `zadash/` first was what caught two bugs that would otherwise have
-  bitten on `archive`: see [b2-dedup-verification.md](b2-dedup-verification.md)
-  "Phase B semantics". _(completed 2026-07-29)_
 
 - **⛔ BLOCKS ROADMAP P4 (the B2 sync cron) -- GOAL: make `sync_hist` be ONE thing** --
   **Do this BEFORE switching on the Phase 4 sync.** User's reasoning, 2026-07-29: if the
@@ -197,14 +150,6 @@ here, not there.**
   Zadash/Nakama/B2 chain: `archive/synology/sync_hist/` is a legacy copy (45,601 of the
   stage-4 survivors were found there). Part of the user's "should only live in one place"
   goal. _(added 2026-07-29)_
-
-- **anytime** -- Phase B purge for **`avalir/`** (46,925 objects / 70.4G hidden
-  2026-07-27, manifest `avalir-full.manifest`). Straightforward: same clean-prefix case as
-  `nakama/`. Worth ~$0.42/mo.
-  ```
-  b2-dup-prune --noaction --phase B --manifest <d>/avalir-full.manifest --allow-prefix barefoot-common/avalir
-  ```
-  _(added 2026-07-29)_
 
 - ~~superseded~~ -- Phase A details for the stage-3 shares, retained for reference: hid
   **4,104,291 objects / ~1,654G** under `nakama/` on 2026-07-27.
@@ -316,21 +261,6 @@ here, not there.**
   paths from `<share>.detail`. The survivor-cannot-also-be-a-victim rule holds in both
   modes, and the tool reports when a listed path matches nothing in the bucket (usually a
   stale list). _(added 2026-07-25, completed 2026-07-27)_
-
-- **2026-08-27 (SOAK ENDS: Phase B for the stage-4 `sync_hist/` orphans)** -- Phase A hid
-  **916,058 objects / 218.3G** of cross-share-duplicated orphans under
-  `b2:barefoot-common/sync_hist/` on **2026-07-28**, verified 0 skipped. `sync_hist` live
-  went 1,462,844 -> 546,786 objects. Purge with:
-  ```
-  b2-dup-prune --noaction --phase B --manifest <d>/stage4.manifest --allow-prefix barefoot-common/sync_hist
-  ```
-  **Unlike `nakama/` and `zadash/`, `sync_hist/` already held ~171G of pre-existing
-  superseded versions before any of this** (see the hidden-version measurement above), so
-  a Phase B here is NOT operating on a clean prefix. `b2-dup-prune` should refuse on that
-  basis -- it requires every hidden version under the prefix to appear in the manifest --
-  which is correct and means this purge needs either a narrower scope or a manifest that
-  accounts for the pre-existing versions. **Do not force it.** Work out the right scoping
-  before the date. _(added 2026-07-28)_
 
 - **anytime** -- Implement `bin/b2-dup-manifest` and `bin/b2-dup-prune` per
   [b2-dedup-verification.md](b2-dedup-verification.md) "Tooling shape", then run the
@@ -571,6 +501,144 @@ reference doc. The follow-ups it surfaced are the items below.
   cosmetic migration artifact, harmless). _(added 2026-06-20)_
 
 ## Done
+
+- ~~2026-07-29~~: **Phase B for the stage-4 `sync_hist/` orphans: done, by per-object
+  purge rather than `cleanup-hidden`.** The worry recorded here was real: `sync_hist/`
+  was not a clean prefix (~171G of pre-existing superseded versions), so a prefix-wide
+  `cleanup-hidden` would have taken collateral history, and `b2-dup-prune` correctly
+  refuses that. The answer was a `phase=B2` per-object purge driving `rclone delete
+  --b2-versions --b2-hard-delete --files-from <explicit list>`, which can only touch the
+  manifest's own versions: `seen=966773 ours=916470 mismatch=151 nohash=0`, run
+  2026-07-29 17:41 to 21:02.
+
+  **Verified against live B2 2026-09-08:** `sync_hist/` is 546,786 obj / 671.18 GiB live
+  and 597,089 obj / 842.50 GiB with versions, so 50,303 obj / **171.3 GiB** of hidden
+  versions remain. That is exactly the pre-existing residue this entry warned about,
+  untouched, while the 218.3G Phase A batch is gone. Collateral history preserved as
+  intended. _(added 2026-07-28, completed 2026-07-29, verified 2026-09-08)_
+
+- ~~2026-07-29~~: **Phase B purge complete for `nakama/`, `zadash/`, and `avalir/`:
+  1,765G permanently reclaimed.** The soak was compressed from 30 days to ~1 day by
+  user decision, on the strength of the evidence (0 skipped across all 5,075,372
+  objects, every survivor verified). `nakama/` 1,818.13G -> 164.19G, `zadash/` 55.50G
+  -> 14.66G, and `avalir/`'s 70.4G of hidden versions purged in a 29-minute run.
+  Bucket ~$30.1/mo -> ~$19.9/mo. `archive` took 20.3 hours at ~44 versions/sec. A Phase
+  B pilot on `zadash/` first was what caught two bugs that would otherwise have bitten
+  on `archive`: see [b2-dedup-verification.md](b2-dedup-verification.md) "Phase B
+  semantics".
+
+  **Verified against live B2 2026-09-08**, because three separate entries in this file
+  still carried it as pending. `rclone size` and `rclone size --b2-versions` return
+  *identical* figures for both prefixes, so no hidden versions remain: `avalir/` 11,793
+  obj / 1.649 GiB, `zadash/` 55 obj / 14.663 GiB. Both match the documented
+  "deliberately left behind" residue exactly, so nothing was over- or under-purged.
+
+  **`avalir/`'s 1.6G remainder should still resolve itself:** those survivors are on
+  Nakama but not yet uploaded to B2, so re-verifying after the first Phase 4 sync
+  should promote them to `proven`. Don't force them.
+
+  **Why this sat here looking undone:** `avalir-phaseb.out` ends with
+  `PURGED_COUNT=0`, which reads as a silent no-op. It is only the awk counter looking
+  for `: Deleted$` lines that `rclone backend cleanup-hidden` never emits; every
+  `nakama/` share logged the same 0 while reclaiming 1,694G. **Trust `prune.log`'s
+  `phase B complete for <prefix>` line, not that counter.**
+  _(added 2026-07-27, completed 2026-07-29, verified 2026-09-08)_
+
+- ~~2026-09-06~~: **Nakama's `/share/homes` survives a reboot now, via a
+  self-healing cron.** The problem, established 2026-08-27
+  (see [summary:nakama-tmpfs-shadowing.md](summary:nakama-tmpfs-shadowing.md)):
+  `/share` is a 16 MB tmpfs, QTS rebuilds share symlinks at boot only for shares
+  in its registry, and `homes` is the one share not in it. So **every** Nakama
+  reboot drops `/share/homes`, which takes `~/.ssh/authorized_keys` with it and
+  locks out key auth until someone logs in with a password and runs
+  `../nakama-firmware-fix`. Four occurrences so far (Nov 2025, 2026-06-20,
+  2026-08-26, 2026-09-05). It is also self-masking: the lockout disables
+  `bin/nakama-share-check`, the very thing that would report it.
+
+  **Fixed and verified against a controlled reboot.** Timeline:
+
+      00:34:41  boot
+      00:35:17  QTS rebuilds the 12 registry symlinks (+36s)
+      00:39:00  our cron restores `homes` (+4m19s)
+      00:39:03  key auth works again
+
+  The lockout now self-heals with no human involvement, but the window is
+  **~4.3 minutes, not 60 s**, because `crond` starts late in the QTS boot. That
+  is inside every consumer of the NAS (`purple-snapshot` at 03:00,
+  `nakama-share-check` every 4 h), so it is fine: just do not call it instant.
+
+  1. **Self-heal cron (primary, CONFIRMED WORKING).** In the persistent
+     `/etc/config/crontab`:
+
+         * * * * * [ -L /share/homes ] || [ -e /share/homes ] || /bin/ln -s CACHEDEV1_DATA/homes /share/homes
+
+     The `-e` arm refuses to act if something real (a tmpfs directory) is
+     squatting the path, leaving that case to `bin/nakama-share-check` rather
+     than nesting a symlink inside it. Reload with
+     `crontab /etc/config/crontab && /etc/init.d/crond.sh restart`.
+  2. **Key auth decoupled from `/share/homes`: TRIED, DOES NOT WORK, do not
+     retry this route.** `/etc/config/ssh/authorized_keys/nami` holds a
+     root-owned key copy and that path **does** authenticate (proven with a
+     throwaway sshd on port 2323 reading keys only from there), but an
+     `AuthorizedKeysFile` directive added to `sshd_user_config` was still absent
+     from the assembled `/etc/config/ssh/sshd_config` after the reboot: QTS's
+     boot-time assembly honours only `AllowUsers`. Leftovers are inert.
+
+  **`/etc/ssh/sshd_config` is a decoy**: the live daemon runs
+  `/usr/sbin/sshd -f /etc/config/ssh/sshd_config -p 2322`. `/etc` is a ramdisk;
+  `/etc/config` symlinks to the persistent `/mnt/HDA_ROOT/.config`, so anything
+  written under `/etc/config` survives. The registry that drives the boot-time
+  rebuild is `/etc/config/smb.conf`'s share stanzas: 12 stanzas, 12 rebuilt
+  symlinks, and `homes` has none. The home-folders feature appears simply off
+  (`grep -i home` over `uLinux.conf` returns nothing).
+
+  **Passwordless sudo can never persist, and Issue 2 was misfiled the same way.**
+  `/usr/etc/sudoers` is on `/`, a ramdisk, so every reboot reverts it to
+  `%administrators ALL=(ALL) ALL`. Now also self-healing via
+  `/etc/config/nakama-sudoers-selfheal.sh`, a second crontab line, verified by
+  reverting `sudoers` by hand and watching cron restore it in ~5 s. **Why a
+  script and not an inline command: cron treats an unescaped `%` as a newline**
+  and would mangle `%administrators`. Remaining exposure is a firmware update
+  rewriting `/etc/config/crontab`; `bin/nakama-share-check` is the backstop.
+
+  **Trap that produced a confidently wrong theory:** Syncthing's `connection
+  reset by peer` timestamps do **not** mark when a peer went away. An abrupt
+  power loss sends no FIN, so peers' sockets sit open unaware; what they log is
+  the RST from the returning box's fresh TCP stack rejecting the stale
+  connection. The reset marks the peer's **return**. Get `uptime` from the box
+  instead.
+
+  Baseline, so it is not re-investigated as a suspicious change: firmware is
+  **5.2.7 / 20251024** and sshd greets as **`OpenSSH_10.0p2`**, which is what
+  QTS 5.2.7 ships.
+
+  Candidates below are superseded by the fix above, kept for the reasoning:
+  1. **Register `homes` the way `incrementals` was registered** (2026-08-12, and
+     confirmed working through the 2026-08-26 reboot). Tempting, but `homes` is
+     not an ordinary share: it is the Samba home root
+     (`template homedir = /share/homes/DOMAIN=%D/%U`), so it may not be
+     registerable through the same web-UI path, and forcing it could confuse
+     QNAP's home-folders feature. Look first at whether the **home-folders feature
+     is simply switched off**, since that would explain why nothing rebuilds it.
+  2. **Move `authorized_keys` out of the home directory**: sshd's
+     `AuthorizedKeysFile /etc/ssh/authorized_keys/%u`. Removes the dependency
+     entirely, but QTS regenerates `/etc/` from its config partition at boot, so
+     this may not survive either -- and if it survives a reboot but not a firmware
+     update, we have traded one recurrence for a rarer, more confusing one. Verify
+     persistence across an actual reboot before trusting it.
+  3. **Recreate the symlink at boot from outside**: a QNAP autorun script
+     (`/mnt/HDA_ROOT/autorun.sh`, which QTS does run at boot and does persist), or
+     failing that a short retry loop on Avalir that fixes it via a password-less
+     path. Ugly, but it is the option that does not depend on QTS cooperating.
+  4. **Accept it and make it cheap**: leave the lockout, but make it *loud and
+     self-explaining* rather than a misattributed popup. Partly done already by
+     the monitoring fixes in this file's sibling item, so the residual cost is one
+     interactive password run per reboot. Given Nakama reboots roughly a few times
+     a year, this may honestly be the right answer.
+
+  Three sessions diagnosed this from scratch before it was fixed, twice
+  blaming firmware updates, which is why the full reasoning is kept above.
+  _(added 2026-08-27, completed 2026-09-06)_
 
 - ~~2026-08-31~~: **Reclaimed `/var/tmp/synology-camera` on Haven, 60 G.** The
   first real use of `bin/nas-reclaim` against a live target. Verification passed

@@ -1,0 +1,48 @@
+#! /bin/bash
+
+# Records that a job just succeeded.  Called by the job itself, on success only.
+# See aidoc/projects/home-network/ai-alerts/README.md.
+#
+# The cadence lives in jobs.conf, NOT here: this file records only what happened.
+
+ME=$(basename $0)
+
+. $(dirname $0)/ai-ops-dir
+
+if [[ ! $ops_dir ]]
+then
+	echo "$ME: cannot find the ops share on $(hostname -s): is it set up on this box?" >&2
+	echo "$ME: see aidoc/projects/home-network/ai-alerts/README.md" >&2
+	exit 1
+fi
+beat_dir=$ops_dir/heartbeats/$(hostname -s)
+
+usage()
+{
+	cat >&2 <<-EOF
+		usage: $ME <job>
+
+		    job : slug naming the job, matching its line in jobs.conf
+
+		Call this on success only.  Env: ops_dir (default: autodetected)
+	EOF
+	exit 2
+}
+
+job=$1
+[[ $job ]] || usage
+
+case $job in
+	*/*|.*)	echo "$ME: job name must be a plain slug, not a path: $job" >&2; exit 2 ;;
+esac
+
+now=$(date +%s)
+mkdir -p $beat_dir
+cat > $beat_dir/$job.json <<-EOF
+	{
+	  "job": "$job",
+	  "host": "$(hostname -s)",
+	  "last_success": $now,
+	  "last_success_human": "$(date -d @$now '+%F %T' 2>/dev/null || date '+%F %T')"
+	}
+EOF
