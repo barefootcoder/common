@@ -1,0 +1,216 @@
+#!/usr/bin/perl
+
+# Splits a document into chunks at boundaries the caller chose, and reassembles
+# them afterwards.  Which lines are boundaries is judgement this script does not
+# have and never guesses.
+
+use 5.014;
+use warnings;
+use autodie;
+
+use Digest::SHA qw( sha256_hex );
+use File::Basename;
+use File::Path  qw( make_path );
+use File::Spec;
+use JSON::PP;
+
+my $ME = basename($0);
+
+my $noaction = 0;
+my ($mode, $file, $dir, @bounds);
+
+while (@ARGV)
+{
+    my $arg = shift @ARGV;
+    if    ($arg eq '--noaction')                  { $noaction = 1 }
+    elsif ($arg eq '--split' or $arg eq '--join') { $mode = $arg =~ s/^--//r }
+    elsif ($arg eq '-o')                          { $dir = shift @ARGV }
+    elsif ($arg eq '-b')                          { push @bounds, split(/[,\s]+/, shift @ARGV) }
+    elsif ($arg eq '-h' or $arg eq '--help')      { usage() }
+    elsif ($arg =~ /^-/)                          { die("$ME: unknown option $arg\n") }
+    elsif ($mode and $mode eq 'join')             { $dir  = $arg }
+    else                                          { $file = $arg }
+}
+
+sub usage
+{
+    print <<"END";
+usage: $ME [--noaction] --split -o <dir> -b <line,line,...> <file>
+       $ME [--noaction] --join <dir>
+
+--split   write <dir>/chunkNN<ext>, cutting <file> so that a new chunk starts at
+          each -b line (1-based, as `Read` reports them).  Also writes
+          <dir>/manifest.json, which --join needs.  Prints one chunk path per line.
+--join    concatenate <dir>/chunkNN* back over the source named in the manifest.
+          Refuses unless the chunk count matches, every chunk still opens with
+          the line it was split on, and the source has not changed since --split.
+          A round trip with no chunk edited rewrites nothing.  On success the
+          chunks and the manifest are removed.
+--noaction  run every check and report, write nothing.
+END
+    exit 0;
+}
+
+$mode or usage();
+
+sub read_lines
+{
+    my ($path) = @_;
+    open(my $fh, '<:raw', $path);
+    my @line = <$fh>;
+    close($fh);
+    return \@line;
+}
+
+sub first_line
+{
+    my ($lines) = @_;
+    my $first = @$lines ? $lines->[0] : '';
+    chomp($first);
+    return $first;
+}
+
+sub write_file
+{
+    my ($path, $content) = @_;
+    my $tmp = "$path.$$.tmp";
+    open(my $fh, '>:raw', $tmp);
+    print $fh $content;
+    close($fh);
+    rename($tmp, $path);
+}
+
+if ($mode eq 'split')
+{
+    defined $file and defined $dir or usage();
+    @bounds or die("$ME: --split needs at least one -b boundary line\n");
+
+    my $lines = read_lines($file);
+    my $total = @$lines;
+
+    my %seen;
+    my @start = grep { $_ > 1 and !$seen{$_}++ } map
+    {
+        /^[0-9]+$/ or die("$ME: boundary '$_' is not a line number\n");
+        $_ <= $total or die("$ME: boundary $_ is past the end of $file ($total lines)\n");
+        $lines->[$_ - 1] =~ /\S/ or die("$ME: boundary $_ is a blank line; cut at the line the section or item starts on\n");
+        $_ + 0;
+    } @bounds;
+    @start = sort { $a <=> $b } @start;
+    unshift @start, 1;
+
+    make_path($dir) unless -d $dir;
+    my @existing = glob(File::Spec->catfile($dir, 'chunk*'));
+    push @existing, grep { -e } File::Spec->catfile($dir, 'manifest.json');
+    !@existing or $noaction
+        or die("$ME: $dir already holds a split; remove it first\n");
+
+    my $ext = $file =~ /(\.[A-Za-z0-9]+)$/ ? $1 : '';
+    my (@chunk, @manifest);
+    for my $i (0 .. $#start)
+    {
+        my $from = $start[$i];
+        my $to   = $i == $#start ? $total : $start[$i + 1] - 1;
+        my $body = join('', @{$lines}[$from - 1 .. $to - 1]);
+        my $path = File::Spec->catfile($dir, sprintf('chunk%02d%s', $i + 1, $ext));
+
+        push @chunk, [ $path, $body ];
+        push @manifest,
+        {
+            path       => basename($path),
+            first_line => first_line([ $lines->[$from - 1] ]),
+            lines      => $to - $from + 1,
+            sha        => sha256_hex($body),
+            ends_blank => $lines->[$to - 1] =~ /\S/ ? 0 : 1,
+        };
+    }
+
+    if ($noaction)
+    {
+        say sprintf('%s: %d lines, %d chunks', $file, $total, scalar @chunk);
+        say sprintf('  %s  %4d lines  %s', $_->{path}, $_->{lines}, $_->{first_line})
+            for @manifest;
+        exit 0;
+    }
+
+    write_file(@$_) for @chunk;
+    write_file(File::Spec->catfile($dir, 'manifest.json'), JSON::PP->new->pretty->canonical->encode(
+    {
+        source     => File::Spec->rel2abs($file),
+        source_sha => sha256_hex(join('', @$lines)),
+        chunks     => \@manifest,
+    }));
+
+    say $_->[0] for @chunk;
+}
+else
+{
+    $dir //= $file;
+    defined $dir or usage();
+    my $manifest_path = File::Spec->catfile($dir, 'manifest.json');
+    -e $manifest_path or die("$ME: no manifest.json in $dir\n");
+
+    my $manifest = JSON::PP->new->decode(join('', @{ read_lines($manifest_path) }));
+    my $source   = $manifest->{source};
+    -e $source or die("$ME: source $source is gone\n");
+
+    my $want = $manifest->{chunks};
+    my @have = grep { !/\.tmp$/ } sort glob(File::Spec->catfile($dir, "chunk*"));
+    @have == @$want
+        or die(sprintf("$ME: refusing to join: %d chunk files, %d in the manifest\n",
+                       scalar @have, scalar @$want));
+
+    sha256_hex(join('', @{ read_lines($source) })) eq $manifest->{source_sha}
+        or die("$ME: refusing to join: $source changed since the split\n");
+
+    my (@out, @report);
+    for my $chunk (@$want)
+    {
+        my $path  = File::Spec->catfile($dir, $chunk->{path});
+        -e $path or die("$ME: refusing to join: $chunk->{path} is missing\n");
+
+        my $lines = read_lines($path);
+        first_line($lines) eq $chunk->{first_line}
+            or die("$ME: refusing to join: $chunk->{path} no longer opens with "
+                 . "'$chunk->{first_line}' -- that line is the boundary and is not "
+                 . "the pass's to cut\n");
+
+        # A fork that trims its chunk's tail takes the blank line separating it
+        # from the next section with it, which shows up only in the joined file.
+        my $restored = '';
+        if ($chunk->{ends_blank} and @$lines and $lines->[-1] =~ /\S/)
+        {
+            push @$lines, "\n";
+            $restored = '  (separator restored)';
+        }
+
+        push @out, @$lines;
+        push @report, sprintf('  %s  %4d -> %4d lines%s%s', $chunk->{path},
+                              $chunk->{lines}, scalar @$lines,
+                              sha256_hex(join('', @$lines)) eq $chunk->{sha} ? '' : ' *',
+                              $restored);
+    }
+
+    my $joined = join('', @out);
+    my $same   = sha256_hex($joined) eq $manifest->{source_sha};
+
+    say for @report;
+    if ($same)
+    {
+        say "$ME: no chunk changed; $source left alone";
+        unlink(@have, $manifest_path) unless $noaction;
+        exit 0;
+    }
+
+    if ($noaction)
+    {
+        say sprintf("$ME: would write %s (%d lines, was %d)",
+                    $source, scalar @out, scalar @{ read_lines($source) });
+        exit 0;
+    }
+
+    write_file($source, $joined);
+    unlink(@have, $manifest_path);
+    say sprintf("$ME: joined %d chunks into %s (%d lines); chunks removed",
+                scalar @$want, $source, scalar @out);
+}

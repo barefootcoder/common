@@ -1,7 +1,7 @@
 ---
 name: x-reword
 description: Revise the messages of already-made, unpushed commits.  Invoke when the user wants to fix, trim, or reword commit messages before a push (typically ahead of `vp1`/`vc push-some`), or says something like "clean up those commit messages" or "these are too verbose".  Handles the OLDEST unpushed commits, since those are the ones that get pushed first.  Do NOT invoke to write a message for a commit that has not been made yet: that is `/x-commit`.
-allowed-tools: Bash(bin/git-reword-batch *), Bash(~/.claude/skills/x-reword/scripts/chunk-proposal *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, AskUserQuestion
+allowed-tools: Bash(bin/git-reword-batch *), Bash(~/.claude/skills/x-reword/scripts/chunk-proposal *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, Agent, AskUserQuestion
 ---
 
 # Reword Unpushed Commits
