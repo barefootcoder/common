@@ -2,6 +2,11 @@
 
 You are working in the context of an **aidoc project** — a documentation directory under `aidoc/projects/<name>/` that seeds context for a specific functional domain. The formal name "aidoc project" disambiguates from GitHub Projects, Claude.ai Projects, `~/proj/`, etc.; just "project" is fine when context is clear.
 
+A directory under `projects/` is a project exactly when it holds a `README.md`,
+which is what `/x-aidoc-project` scans for.  Projects may nest
+(`projects/home-network/nas-sync/`); a nested one is addressed by its own name
+(`nas-sync`), not its path.
+
 ## Collaboration Modes
 
 The user will specify their preferred interaction style using explicit signals:

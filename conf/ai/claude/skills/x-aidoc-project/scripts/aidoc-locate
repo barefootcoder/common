@@ -1,57 +1,94 @@
 #!/usr/bin/env bash
+#
+# Output is injected into the x-aidoc-project skill prompt, which substitutes
+# stdout and aborts the whole skill on a non-zero exit.  So: everything on
+# stdout, self-describing, and always exit 0.
+
 ME=$(basename "$0")
 
-die() { echo "$ME: $*" >&2; exit 1; }
+usage()
+{
+	cat <<-EOF
+	usage: $ME [<name>]
 
-# Define search directories
+	Prints the directory of aidoc project <name>.  Lists every project if
+	<name> is omitted or unknown, or the matching paths if it is ambiguous.
+
+	A project is any directory under projects/ holding a README.md, at any
+	depth, named by its last path component: 'nas-sync' finds
+	projects/home-network/nas-sync.  Pass the relative path
+	('home-network/nas-sync') to disambiguate colliding names.
+	EOF
+}
+
 aidoc_dirs=(./aidoc ~/common/aidoc)
 
-type=$1
-[[ $type ]] || die "must supply type of file to locate"
-name=$2
+# every project dir, full path, deduped: the search dirs are usually one tree
+# under two names
+project-paths()
+{
+	local dir rel real
+	local -A seen=()
 
-# If no name provided, list available items of that type
-if [[ ! $name ]]
-then
 	for dir in "${aidoc_dirs[@]}"
 	do
-		if [[ $type == "project" ]]
-		then
-			pattern="$dir/projects/*"
-			for item in $pattern
-			do
-				if [[ -d "$item" ]]
-				then
-					basename "$item"
-				fi
-			done
-		else
-			pattern="$dir/$type:*.md"
-			for item in $pattern
-			do
-				if [[ -f "$item" ]]
-				then
-					basename "$item" .md | cut -d: -f2
-				fi
-			done
-		fi
-	done | sort -u
-	exit
+		[[ -d $dir/projects ]] || continue
+		while read -r rel
+		do
+			real=$(readlink -f "$dir/projects/$rel")
+			[[ ${seen[$real]} ]] && continue
+			seen[$real]=1
+			echo "$dir/projects/$rel"
+		done < <(find "$dir/projects" -mindepth 2 -name README.md -printf "%P\\n" 2>/dev/null |
+				sed "s|/README\\.md\$||")
+	done
+}
+
+list-projects()
+{
+	project-paths | sed "s|.*/projects/||" | sort
+}
+
+# every project dir whose last component is $1
+name-matches()
+{
+	local name=$1 path
+	while read -r path
+	do
+		[[ ${path##*/} == "$name" ]] && echo "$path"
+	done < <(project-paths)
+}
+
+name=$1
+case $name in
+	-h|--help)	usage; exit 0 ;;
+esac
+
+if [[ ! $name ]]
+then
+	echo "NO PROJECT NAMED.  Available projects:"
+	list-projects | sed 's/^/  /'
+	exit 0
 fi
 
-# Look for specific item
+# an exact relative path is unambiguous by construction
 for dir in "${aidoc_dirs[@]}"
 do
-	if [[ $type == "project" ]]
+	if [[ -r $dir/projects/$name/README.md ]]
 	then
-		file="$dir/projects/$name"
-	else
-		file="$dir/$type:$name.md"
-	fi
-	if [[ -r $file ]]
-	then
-		echo $file
-		exit
+		echo "PROJECT DIR: $dir/projects/$name"
+		exit 0
 	fi
 done
-die "$type $name NOT FOUND"
+
+mapfile -t hits < <(name-matches "$name")
+case ${#hits[@]} in
+	1)	echo "PROJECT DIR: ${hits[0]}" ;;
+	0)	echo "NO SUCH PROJECT: '$name'.  Available projects:"
+		list-projects | sed 's/^/  /'
+		;;
+	*)	echo "AMBIGUOUS PROJECT NAME: '$name' matches several.  Name one of:"
+		printf '%s\n' "${hits[@]}" | sort | sed 's/^/  /'
+		;;
+esac
+exit 0

@@ -8,7 +8,7 @@ This directory contains documentation and instructions specifically designed for
 
 **What it is:** A self-contained instruction file that provides context and guidance for a specific development scenario.
 
-**When to use:** At the beginning of an AI session to set up context for a specific task or workflow. Scenarios are invoked with the `/scenario` command.
+**When to use:** At the beginning of an AI session to set up context for a specific task or workflow. Pull one in by referencing it directly: `@aidoc/scenario:<name>.md`.
 
 **Contains:**
 - Step-by-step procedures for common tasks

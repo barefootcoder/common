@@ -15,16 +15,27 @@ Load aidoc project instructions for a named project area. ("Aidoc project" is th
 
 ## Bundled Script
 
-`scripts/aidoc-locate` - Locates aidoc files/projects in `./aidoc` and `~/common/aidoc`
+`scripts/aidoc-locate` - locates an aidoc project directory in `./aidoc` or
+`~/common/aidoc`, at any depth under `projects/`.  A bare name (`nas-sync`)
+resolves `projects/home-network/nas-sync`; a relative path disambiguates
+colliding names.
 
 ## Load Workflow
 
 ### 1. Locate the project
 
-Run `~/.claude/skills/x-aidoc-project/scripts/aidoc-locate project $ARGUMENTS`.
+The script below already ran, before you saw this file; its output follows.
 
-- If no argument provided, ask user for project name
-- If not found, run without the name arg to list available projects
+!`~/.claude/skills/x-aidoc-project/scripts/aidoc-locate $ARGUMENTS`
+
+Act on that output:
+
+- **`PROJECT DIR: <path>`**: that is the project directory.  Go to step 2.
+- **`NO PROJECT NAMED`** or **`NO SUCH PROJECT`**: ask the user which of the
+  listed projects they meant.  The list is complete: do not re-run the script
+  or hunt through the filesystem.
+- **`AMBIGUOUS PROJECT NAME`**: ask the user which listed path they meant, then
+  run the script again with that relative path.
 
 ### 2. Load context
 

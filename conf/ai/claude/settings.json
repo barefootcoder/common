@@ -1,7 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "cleanupPeriodDays": 365,
-  "outputStyle": "buddy",
   "permissions": {
     "allow": [
       "Grep",
@@ -178,7 +177,8 @@
       "Bash(sed *)",
       "Bash(claude mcp *)",
       "Bash(claude config *)",
-      "Bash(aidoc-locate *)",
+      "Bash(~/.claude/skills/x-aidoc-project/scripts/aidoc-locate)",
+      "Bash(~/.claude/skills/x-aidoc-project/scripts/aidoc-locate:*)",
       "Bash(launch perldoc *)",
       "Bash(launch SHOW *)",
       "Bash(launch --help)",
@@ -329,8 +329,17 @@
   "enabledPlugins": {
     "feature-dev@claude-plugins-official": true
   },
+  "outputStyle": "buddy",
   "alwaysThinkingEnabled": true,
   "effortLevel": "xhigh",
+  "modelSettings": {
+    "claude-opus-5": {
+      "effortLevel": "high"
+    },
+    "claude-fable-5-1": {
+      "effortLevel": "medium"
+    }
+  },
   "prefersReducedMotion": true,
   "editorMode": "vim",
   "preferredNotifChannel": "iterm2",

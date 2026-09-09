@@ -9,6 +9,14 @@ Create focused project documentation for a specific utility, tool, or functional
 - If not provided as parameter, ask the user for the project name
 - Convert to kebab-case for directory naming (e.g., "Perl Testing" → "perl-testing")
 - Create directory: `aidoc/projects/{kebab-case-name}/`
+- **The `README.md` is what makes the directory a project**: `/x-aidoc-project`
+  finds projects by scanning for it, so a directory without one is invisible no
+  matter what else it holds.
+- A project may nest inside another (`projects/home-network/nas-sync/`), either
+  as a distinct sub-domain or to keep its `README.md`/`TODO.md` clear of a
+  heavily-edited parent's.  It is still addressed by name alone
+  (`/x-aidoc-project nas-sync`); the relative path only breaks ties between
+  projects sharing a basename.
 
 ### 2. Collect Project Components
 Gather two major components from the user:
