@@ -3,10 +3,10 @@
 # dconf-load-custom -- canonical MATE keybindings & related desktop settings
 #
 # Source of truth for: custom keyboard shortcuts, keyboard/mouse/touchpad
-# preferences, Marco global keybindings, and panel clock prefs.  Run from
-# `makeln` on every invocation -- so any tweak made through the GUI will be
-# overwritten on the next `makeln` or `resrc`.  ALWAYS update this file
-# instead of the GUI for these settings.
+# preferences, Marco global keybindings, the Mint Menu applet hotkey, and
+# panel clock prefs.  Run from `makeln` on every invocation, so any tweak
+# made through the GUI will be overwritten on the next `makeln` or `resrc`.
+# ALWAYS update this file instead of the GUI for these settings.
 #
 # Per-host overrides:  if a `local/<hostname>/dconf-load-custom-overrides`
 # script exists, it is run after the common settings load (giving each machine
@@ -273,6 +273,20 @@ show-seconds=true
 show-week-numbers=false
 speed-unit='mph'
 temperature-unit='Fahrenheit'
+.
+
+
+###########################################################################
+# Mint Menu applet.  It grabs a standalone tap of whatever keysym `hot-key`
+# names (schema default `Super_L`), independently of Marco, so any non-empty
+# value stops Meta being a pure modifier.  Empty means grab nothing: that is
+# deliberate, not an omission.
+# See aidoc/projects/home-network/keyboard-click-shortcuts.md
+###########################################################################
+
+dconf load /com/linuxmint/mintmenu/			<<'.'
+[/]
+hot-key=''
 .
 
 

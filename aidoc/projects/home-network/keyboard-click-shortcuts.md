@@ -77,3 +77,43 @@ the stale value in dconf, because `dconf load` only writes keys it sees.
 Red herring: `vivaldi.windows.linux_alt_controls` is also `0` in the same
 profiles, but its default is already `false`, so it changes nothing. Don't
 chase it.
+
+## Gotcha 2: dropping `altwin:left_meta_win` re-exposes the mintMenu hotkey
+
+The Vivaldi fix above restored left Win to emitting `Super_L`. But the `Menu`
+panel applet (package `mintmenu`, `/usr/lib/linuxmint/mintMenu/mintMenu.py`)
+independently grabs a **standalone tap of `Super_L`** as its own hotkey to pop
+the main Mint menu, so fixing Vivaldi's menu made the Mint menu start popping
+on bare Meta instead. Marco is not involved: `panel-main-menu` stays
+`<Mod4>Escape` throughout and is not the mechanism.
+
+The setting is schema `com.linuxmint.mintmenu`, key `hot-key`, default
+`'Super_L'`; `mintMenu.py` skips the grab entirely when the string is empty.
+
+**Fix (APPLIED 2026-09-08):** `hot-key=''` now loads from
+`setup/dconf-load-custom`, in the common flow, so it covers desktops and
+laptops alike. Setting it by hand instead does not survive the next `makeln`:
+`gsettings set com.linuxmint.mintmenu hot-key ''`, or right-click the Menu
+applet -> Preferences -> General -> "Keyboard shortcut", which clears on
+Backspace.
+
+**No restart needed:** `mintMenu.py` connects `changed::hot-key` to
+`keybinder.rebind()`, and `rebind("")` ungrabs and stores an empty keytext
+(`keybinding.py`), so a live applet drops the grab as the key changes. When
+driving this over `ssh`, export
+`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus` first, or the write
+lands in the dconf file without the graphical session's applet hearing about
+it.
+
+Reverting means writing `'Super_L'` back, not deleting the line: per the
+warning above, `dconf load` only writes keys it sees, so a deleted line strands
+`''`.
+
+**User-tested 2026-09-08: Avalir never fired again; Haven fired once more, then
+never again.** Don't chase the one-shot. Likely (consistent with the code, not
+verified) a grab stranded on the other window: grabs are per-window, `ungrab()`
+only targets the current `self.window`, and `set_focus_window()` swaps that
+between the root and menu windows on every show/hide, so a leftover grab
+survives to fire once and the resulting show/hide clears it. It cannot return
+across a fresh login regardless, since the grab is only ever established from
+`hot-key`.

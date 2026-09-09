@@ -499,9 +499,9 @@ fi
 # Subscripts
 ###########################
 
-# MATE keybindings, peripherals, marco, panel clock prefs.  Idempotent and
-# fast enough to run every invocation; the subscript itself short-circuits
-# on machines without dconf installed.
+# MATE keybindings, peripherals, marco, menu hotkey, panel clock prefs.
+# Idempotent and fast enough to run every invocation; the subscript itself
+# short-circuits on machines without dconf installed.
 if [[ $MACHINE_TYPE == "personal" || $MACHINE_TYPE == "work" ]]
 then
 	$mydir/setup/dconf-load-custom
