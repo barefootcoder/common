@@ -30,6 +30,33 @@ Settle two things before the first run: the per-share `sync` vs `copy` decision 
 
 ## Outstanding
 
+- **anytime**: **Decide the fate of `/var/tmp/b2-dedup-20260725` on Avalir (13 GB
+  live).** Raised by the 2026-09-10 Timeshift space audit, which found it also
+  costing 12.2 GB inside the snapshots. **The Timeshift half is handled**: the path
+  is now excluded on Avalir and purged from every snapshot. What remains is whether
+  the live copy stays, which is this subproject's call rather than the auditor's.
+
+  The job itself is done: [b2-consolidation-plan.md](b2-consolidation-plan.md) opens
+  with *"Status: COMPLETE 2026-07-29. All four stages executed. 1,982 GB permanently
+  reclaimed"*, bucket re-measured at 3,031.8 GB afterward.
+
+  **These files cannot serve as inputs to anything.** The `.lsf` / `.inv` /
+  `.detail` / `.manifest` listings are point-in-time views of a bucket that this
+  very operation then changed by ~2 TB, so follow-on work (the ~313G of Case B
+  pairs, the `sync_hist` cleanup) has to re-list regardless. Their only value now is
+  as an audit trail, and that is cheap to keep:
+
+  | | files | size |
+  |---|---|---|
+  | bulk listings (`.lsf`, `.inv`, `.detail`, `.manifest`) | 63 | **12.3 GB** |
+  | scripts + logs (`.sh`, `.log`, `.out`) | 44 | **9.5 MB** |
+
+  **Recommendation: keep the scripts and logs, delete the listings**, which buys
+  back 12.3 GB for a ten-megabyte record. Confirm with the user, and check nothing
+  in the Case B work wants a specific manifest first.
+  _(added 2026-09-10 by the home-network Timeshift space audit; see
+  [scenario:timeshift-space-audit.md](../scenario:timeshift-space-audit.md))_
+
 - **anytime (small)**: **`bin/whats-next` now takes ~16s, up from ~5s.** Its probe
   timeout had to go to 20s because Zadash's ssh handshake takes ~10.5s and the old
   `timeout 8` reported it DOWN every time. Correct beats fast, so the fix stands, but

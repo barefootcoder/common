@@ -530,6 +530,9 @@ script's bare name.
 - **[quin-syncthing-downgrade.md](quin-syncthing-downgrade.md)**: Standalone agent-runnable brief for rolling quin back from Syncthing v2.1.0 to v1.30.0 and disabling auto-upgrade. Hand this to a quin-side session when it's time to realign the cluster.
 - **Recovering a clobbered/old version of ANY synced file**: Zadash is the cluster's version-history node -- it keeps every `export-*` share under `/srv/sync_hist/<share>/` with Syncthing file-versioning, so old copies survive on Zadash after a bad version propagates everywhere else. Procedure (path layout, timestamp semantics, read-only caveats) in the "Recovering a Previous Version of a Synced File" section of [syncthing-troubleshooting.md](syncthing-troubleshooting.md).
 
+### Backup Hygiene (Timeshift)
+- **[scenario:timeshift-space-audit.md](scenario:timeshift-space-audit.md)**: the recurring hunt (every few weeks, via `bin/timeshift-hogs`) for things Timeshift is backing up that it shouldn't be. **Read it before touching any Timeshift exclude list.** `du` cannot answer this question, because rsync hardlinks make it bill one snapshot for what the others share. Two traps it records: exclusions must be added *before* reclaiming, and `/var/tmp` must NOT be blanket-excluded on these machines, however obviously right that looks. Also says why Zadash's Timeshift is deliberately off.
+
 ### Machine Setup / Provisioning
 - **`~/common/setup/`**: step-by-step instruction files (notes, not scripts) for
   provisioning fresh or restored machines — `home-dir.setup`, `laptop.setup`,

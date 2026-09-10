@@ -5,6 +5,29 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-10-22**: Run the recurring **Timeshift space audit** on Haven and
+  Avalir: `sudo ~/common/bin/timeshift-hogs --by-dir`, then triage the
+  candidates with the user. Procedure, reasoning and standing per-path
+  decisions are in
+  [scenario:timeshift-space-audit.md](scenario:timeshift-space-audit.md); read
+  it first, because several of its rules are counter-intuitive. **RECURRING,
+  re-arm on completion:** move to Done with the completion date AND re-add a
+  fresh copy dated +6 weeks (`date -d '+6 weeks' +%F`). The 2026-09-10 first
+  run took Haven from 20.4 to 8.4 GB of snapshot weight and Avalir from 32.8
+  to 8.7 GB, recovering ~13.6 GB and ~29 GB of root disk.
+  _(added 2026-09-10 during the first Timeshift space audit)_
+
+- **anytime (SECURITY)**: Ask **Jennine** whether the AWS access key found on
+  Haven 2026-09-10 is still active in IAM, and have it deactivated if so. A
+  long-lived `aws_access_key_id` / `aws_secret_access_key` pair under profile
+  `[bburden]`, dated **2022-03-08**, was sitting in
+  `/var/tmp/sandbox-test-aws/credentials`, next to STS role caches naming work
+  accounts (`...<work-acct>_role-admin`, `...<work-acct>_role-developer`).
+  Both copies are now gone, live disk and every Timeshift snapshot, so nothing
+  more is needed locally. But **deleting a key is not revoking it**, and the
+  adjacent role name says admin, so the IAM half is Jennine's.
+  _(added 2026-09-10 during the first Timeshift space audit)_
+
 - **2026-09-22**: **Both boxes are ~2 years behind on security updates, and
   nothing is automating it.** No `unattended-upgrades` is installed (the unit
   does not even exist on Avalir) and `apt` history shows only occasional manual
@@ -770,8 +793,13 @@ skill scans this file on load and surfaces due/pending items.
   covers `/export/**`, RAPL cap covers crash risk; (b) find the right Timeshift
   override (likely the GUI's "Filter → Users → Include/Exclude" panel, which writes
   somewhere other than the `exclude` array — possibly a `user-rules` block); (c) use
-  a separate tool for `~/` (borg, restic, rdiff-backup). _(added 2026-05-23 during
-  May 17 follow-up audit)_
+  a separate tool for `~/` (borg, restic, rdiff-backup).
+  **If this ever lands, exclude `~/.perl-cpm`.** It became a real directory on
+  Haven 2026-09-10 (1.2 GB of rebuildable App::cpm build cache, moved out of
+  `/var/tmp/sandbox-test/` when that tree was retired), so bringing `~/` into
+  coverage without excluding it would silently undo the Timeshift audit's
+  work. _(added 2026-05-23 during
+  May 17 follow-up audit; `.perl-cpm` note added 2026-09-10)_
 
 - **anytime** — Timeshift residual: **boot pruning with `schedule_boot=false`**
   is still unprovable. Currently 2 B snapshots (2026-06-10, 2026-06-15) sit

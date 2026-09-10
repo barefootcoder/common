@@ -1,0 +1,396 @@
+#!/usr/bin/env perl
+
+# timeshift-hogs: report what is actually consuming disk in this host's
+# Timeshift snapshots.
+#
+# Timeshift's rsync mode hardlinks unchanged files forward, which makes `du`
+# useless here.  What predicts pain is, per path, how many DISTINCT inodes
+# exist across all snapshots.  One shared inode is a fixed one-time tax; a
+# fresh inode in every snapshot grows without bound.
+#
+# Read-only: it never deletes anything or edits the exclude list.
+#
+# Usage:
+#   timeshift-hogs [options]
+#
+#     --min SIZE      ignore files smaller than this (default 20M; K/M/G
+#                     suffix or a plain byte count)
+#     --top N         rows per section (default 30; 0 for no limit)
+#     --by-dir [N]    roll up by directory at depth N (default 3)
+#     --new, -n       list only paths the exclude list does NOT already cover.
+#                     By default those are listed too, marked EXCL: they still
+#                     occupy space until they rotate out.
+#     --json          emit the same data as JSON
+#     --help, -h      this message
+
+use 5.014;
+use warnings;
+use autodie;
+
+use Getopt::Long qw< :config no_ignore_case bundling >;
+use JSON::PP;
+
+my $ME = 'timeshift-hogs';
+
+my @SNAPSHOT_ROOTS = ( '/timeshift/snapshots', glob('/run/timeshift/*/backup/timeshift/snapshots') );
+my @CONFIGS        = ( '/etc/timeshift/timeshift.json', '/etc/timeshift.json' );
+
+my ($min, $top, $by_dir, $new, $json, $help);
+GetOptions
+(
+	'min=s'    => \$min,
+	'top=i'    => \$top,
+	'by-dir:i' => \$by_dir,
+	'new|n'    => \$new,
+	'json'     => \$json,
+	'help|h'   => \$help,
+) or usage(2);
+usage(0) if $help;
+
+$min //= '20M';
+$top //= 30;
+$by_dir = 3 if defined $by_dir && $by_dir == 0;
+my $min_bytes = parse_size($min);
+
+# Snapshots are root-owned.
+if ($> != 0)
+{
+	exec 'sudo', $0, @ARGV;
+}
+
+my $snapdir = find_snapshot_root() or die "$ME: no Timeshift snapshot directory found\n";
+my $exclude = read_exclude_rules();
+
+my @snapshots = list_snapshots($snapdir);
+die "$ME: no snapshots under $snapdir\n" unless @snapshots;
+
+my $files = scan_snapshots($snapdir, $min_bytes);
+classify($files);
+my $rolled = $by_dir ? roll_up_by_dir($files, $by_dir) : $files;
+annotate($rolled, $exclude);
+
+report($rolled, \@snapshots, $snapdir);
+
+
+sub find_snapshot_root
+{
+	foreach my $dir (@SNAPSHOT_ROOTS)
+	{
+		return $dir if defined $dir && -d $dir;
+	}
+	return undef;
+}
+
+sub read_exclude_rules
+{
+	foreach my $file (@CONFIGS)
+	{
+		next unless -r $file;
+		my $conf = eval { decode_json(slurp($file)) } or next;
+		my @rules;
+		foreach my $pattern (@{ $conf->{exclude} // [] })
+		{
+			# rsync filter syntax: a leading '+ ' makes the rule an include,
+			# and the first matching rule wins, so order has to be preserved.
+			my $include = $pattern =~ s/^\+\s+//;
+			push @rules, { pattern => $pattern, include => $include, re => pattern_to_regex($pattern) };
+		}
+		return { file => $file, rules => \@rules };
+	}
+	return { file => undef, rules => [] };
+}
+
+sub pattern_to_regex
+{
+	my ($pattern) = @_;
+
+	$pattern =~ s{/+$}{};
+	my $anchored = $pattern =~ m{^/};
+
+	my $re = '';
+	foreach my $tok (grep { length } split /(\*\*\*|\*\*|\*|\?)/, $pattern)
+	{
+		if    ($tok eq '***') { $re .= '.*'      }
+		elsif ($tok eq '**')  { $re .= '.*'      }
+		elsif ($tok eq '*')   { $re .= '[^/]*'   }
+		elsif ($tok eq '?')   { $re .= '[^/]'    }
+		else                  { $re .= quotemeta $tok }
+	}
+
+	# A '***' tail already swallows the trailing slash; anything else should
+	# still match everything beneath the named directory.
+	my $tail = $pattern =~ /\*\*\*$/ ? '' : '(?:/.*)?';
+	return $anchored ? qr{^$re$tail$}s : qr{(?:^|/)$re$tail$}s;
+}
+
+sub list_snapshots
+{
+	my ($dir) = @_;
+
+	opendir(my $dh, $dir);
+	my @names = sort grep { !/^\.\.?$/ && -d "$dir/$_" } readdir $dh;
+	closedir $dh;
+
+	my $unique = unique_bytes_per_snapshot($dir);
+
+	my @snaps;
+	foreach my $name (@names)
+	{
+		my $info = eval { decode_json(slurp("$dir/$name/info.json")) } // {};
+		push @snaps, { name => $name, tags => $info->{tags} // '',
+				files => $info->{file_count} // 0, unique => $unique->{$name} // 0 };
+	}
+	return @snaps;
+}
+
+sub unique_bytes_per_snapshot
+{
+	my ($dir) = @_;
+
+	# A link count of 1 means the file exists in no other snapshot.
+	my %bytes;
+	open my $fh, '-|', 'find', $dir, '-xdev', '-type', 'f', '-links', '1',
+			'-printf', '%s\t%p\0';
+	{
+		local $/ = "\0";
+		while (my $rec = <$fh>)
+		{
+			chomp $rec;
+			my ($size, $path) = split /\t/, $rec, 2;
+			next unless defined $path;
+			my ($snap) = $path =~ m{^\Q$dir\E/([^/]+)/}s or next;
+			$bytes{$snap} += $size;
+		}
+	}
+	close $fh;
+
+	return \%bytes;
+}
+
+sub scan_snapshots
+{
+	my ($dir, $min_bytes) = @_;
+
+	my %by_path;
+	my %seen_inode;
+
+	open my $fh, '-|', 'find', $dir, '-xdev', '-type', 'f',
+			'-size', "+${min_bytes}c", '-printf', '%D\t%i\t%s\t%p\0';
+	{
+		local $/ = "\0";
+		while (my $rec = <$fh>)
+		{
+			chomp $rec;
+			my ($dev, $ino, $size, $path) = split /\t/, $rec, 4;
+			next unless defined $path;
+
+			my ($snap, $rel) = $path =~ m{^\Q$dir\E/([^/]+)/localhost(/.*)$}s or next;
+
+			my $entry = $by_path{$rel} ||= { path => $rel, bytes => 0, inodes => 0, snaps => {} };
+			$entry->{snaps}{$snap} = 1;
+			next if $seen_inode{"$rel\t$dev:$ino"}++;
+			$entry->{bytes} += $size;
+			$entry->{inodes}++;
+		}
+	}
+	close $fh;
+
+	return [ values %by_path ];
+}
+
+sub roll_up_by_dir
+{
+	my ($files, $depth) = @_;
+
+	my %group;
+	foreach my $f (@$files)
+	{
+		my @parts = grep { length } split m{/}, $f->{path};
+		pop @parts;                                  # never key on the file itself
+		splice @parts, $depth if @parts > $depth;
+		my $key = @parts ? '/' . join('/', @parts) : '/';
+
+		my $g = $group{$key} ||= { path => $key, bytes => 0, inodes => 0, snaps => {},
+				members => 0, growing => 0, growing_bytes => 0, growing_inodes => 0 };
+		$g->{bytes}  += $f->{bytes};
+		$g->{inodes} += $f->{inodes};
+		$g->{members}++;
+		$g->{snaps}{$_} = 1 foreach keys %{ $f->{snaps} };
+
+		# Aggregating inode counts would misclassify a directory of static
+		# files as growing.
+		next unless $f->{growing};
+		$g->{growing}++;
+		$g->{growing_bytes}  += $f->{bytes};
+		$g->{growing_inodes} += $f->{inodes};
+	}
+
+	foreach my $g (values %group)
+	{
+		$g->{per_snap} = $g->{growing_inodes}
+				? $g->{growing_bytes} / $g->{growing_inodes} : 0;
+	}
+	return [ values %group ];
+}
+
+sub classify
+{
+	my ($files) = @_;
+
+	foreach my $f (@$files)
+	{
+		$f->{growing}  = $f->{inodes} > 1 ? 1 : 0;
+		$f->{per_snap} = $f->{growing} ? $f->{bytes} / $f->{inodes} : 0;
+	}
+}
+
+sub annotate
+{
+	my ($entries, $exclude) = @_;
+
+	foreach my $e (@$entries)
+	{
+		$e->{nsnaps}   = scalar keys %{ $e->{snaps} };
+		$e->{live}     = -e $e->{path} ? 1 : 0;
+		$e->{excluded} = excluded($e->{path}, $exclude);
+		$e->{per_snap} //= 0;
+	}
+}
+
+sub excluded
+{
+	my ($path, $exclude) = @_;
+
+	foreach my $rule (@{ $exclude->{rules} })
+	{
+		return $rule->{include} ? 0 : 1 if $path =~ $rule->{re};
+	}
+	return 0;
+}
+
+sub report
+{
+	my ($entries, $snapshots, $snapdir) = @_;
+
+	my @show = $new ? grep { !$_->{excluded} } @$entries : @$entries;
+	my @growing = sort { $b->{bytes} <=> $a->{bytes} } grep {  $_->{growing} } @show;
+	my @onetime = sort { $b->{bytes} <=> $a->{bytes} } grep { !$_->{growing} } @show;
+
+	if ($json)
+	{
+		print JSON::PP->new->canonical->pretty->encode({
+			host      => hostname(),
+			snapshots => [ map { $_->{name} } @$snapshots ],
+			growing   => [ map { strip($_) } @growing ],
+			onetime   => [ map { strip($_) } @onetime ],
+		});
+		return;
+	}
+
+	my $total   = 0; $total   += $_->{bytes} for @$entries;
+	my $g_total = 0; $g_total += $_->{bytes} for @growing;
+	my $o_total = 0; $o_total += $_->{bytes} for @onetime;
+
+	printf "%s: %s -- %d snapshots under %s\n", $ME, hostname(), scalar @$snapshots, $snapdir;
+	printf "  %-22s %-10s frees %s if deleted\n", $_->{name}, $_->{tags}, human($_->{unique})
+			foreach @$snapshots;
+	printf "\nfiles >= %s: %s across all snapshots%s\n",
+			human($min_bytes), human($total),
+			$new ? ' (showing only paths no exclude rule covers)'
+			     : ' (EXCL marks paths already excluded, so still present only until they rotate out)';
+
+	section('GROWING -- re-copied each run, so cost rises with every snapshot kept', \@growing, $g_total, 1);
+	section('ONE-TIME -- one shared inode, so cost is flat no matter how many snapshots', \@onetime, $o_total, 0);
+
+	print "\nReclaiming a path means deleting it from EVERY snapshot listed in SNAPS;\n";
+	print "removing it from only some frees nothing.  Excluding it prevents recurrence.\n";
+}
+
+sub section
+{
+	my ($title, $rows, $total, $show_per_snap) = @_;
+
+	printf "\n=== %s ===\n", $title;
+	unless (@$rows)
+	{
+		print "  (nothing over the threshold)\n";
+		return;
+	}
+
+	printf "  %9s %7s %6s %6s %5s %5s  %s\n", 'RECLAIM', 'INODES', 'SNAPS', 'EACH', 'LIVE', 'EXCL', 'PATH';
+	my @slice = $top ? @$rows[0 .. ($top - 1 > $#$rows ? $#$rows : $top - 1)] : @$rows;
+	foreach my $e (@slice)
+	{
+		printf "  %9s %7d %6d %6s %5s %5s  %s%s\n",
+				human($e->{bytes}), $e->{inodes}, $e->{nsnaps},
+				$show_per_snap ? human($e->{per_snap}) : '-',
+				$e->{live} ? 'yes' : 'no',
+				$e->{excluded} ? 'EXCL' : '-',
+				$e->{path},
+				$e->{members} ? sprintf(" (%d file%s)", $e->{members}, $e->{members} == 1 ? '' : 's') : '';
+	}
+	printf "  %9s section total%s\n", human($total), @slice < @$rows ? sprintf(' (%d more rows)', @$rows - @slice) : '';
+}
+
+sub strip
+{
+	my ($e) = @_;
+	return { map { $_ => $e->{$_} } qw< path bytes inodes nsnaps live excluded growing > };
+}
+
+sub hostname
+{
+	my $host = `hostname`;
+	chomp $host;
+	return $host;
+}
+
+sub slurp
+{
+	my ($file) = @_;
+	open my $fh, '<', $file;
+	local $/;
+	return <$fh>;
+}
+
+sub parse_size
+{
+	my ($spec) = @_;
+
+	my ($num, $unit) = $spec =~ /^([\d.]+)\s*([KMGT]?)B?$/i
+			or die "$ME: cannot parse size '$spec'\n";
+	my %mult = ( '' => 1, K => 1024, M => 1024**2, G => 1024**3, T => 1024**4 );
+	return int($num * $mult{ uc $unit });
+}
+
+sub human
+{
+	my ($bytes) = @_;
+
+	my @unit = qw< B K M G T >;
+	my ($n, $i) = ($bytes, 0);
+	while ($n >= 1024 && $i < $#unit)
+	{
+		$n /= 1024;
+		++$i;
+	}
+	return $i ? sprintf('%.1f%s', $n, $unit[$i]) : sprintf('%d%s', $n, $unit[$i]);
+}
+
+sub usage
+{
+	my ($exit) = @_;
+
+	open my $fh, '<', $0;
+	my $started;
+	while (<$fh>)
+	{
+		next if $. == 1;                 # the shebang
+		next if /^\s*$/ && !$started;    # ... and the blank line under it
+		last unless /^#/;
+		$started = 1;
+		s/^# ?//;
+		print;
+	}
+	exit $exit;
+}
