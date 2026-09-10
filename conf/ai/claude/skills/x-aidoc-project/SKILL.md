@@ -2,6 +2,7 @@
 name: x-aidoc-project
 description: Load aidoc project context from aidoc/projects/ directory
 argument-hint: <project-name>
+arguments: project
 model: sonnet
 disable-model-invocation: true
 allowed-tools: Bash(*), Read, Glob, Edit, Write
@@ -26,7 +27,7 @@ colliding names.
 
 The script below already ran, before you saw this file; its output follows.
 
-!`~/.claude/skills/x-aidoc-project/scripts/aidoc-locate $ARGUMENTS`
+!`~/.claude/skills/x-aidoc-project/scripts/aidoc-locate '$project'`
 
 Act on that output:
 
