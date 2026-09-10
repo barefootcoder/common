@@ -716,6 +716,33 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **KDE Connect clipboard sharing now works Avalir <-> Haven; the blocker was
+  Avalir's firewall (2026-09-09):** Avalir showed **no devices at all** while
+  Haven had worked with the phone for ages. `kdeconnectd` was healthy on both
+  (listening UDP+TCP **1716**, `DISPLAY=:0` under MATE/X11); the entire
+  difference was UFW. Haven had `1714:1764/tcp`+`/udp` open, Avalir had **no
+  rule for the range at all**, so default-deny-incoming dropped every discovery
+  broadcast before `kdeconnectd` ever saw it. Fixed with `ufw allow
+  1714:1764/tcp` + `/udp` on Avalir, scoped `Anywhere` to match Haven. Verified
+  functionally rather than from config: a sentinel copied on one box appeared on
+  the other within ~4 s, both directions.
+  - **`private/network-details.md`'s firewall section was stale in BOTH
+    directions**, which is what made this look like a firewall non-issue at
+    first. Re-verify with `ufw status verbose` rather than trusting it.
+  - **Trap: `xclip` over `ssh` hangs the session.** It forks and keeps running
+    to own the X selection, holding stdout open, so
+    `ssh host '... | xclip -selection clipboard'` never returns and looks like a
+    KDE Connect failure. Redirect the remote side (`>/dev/null 2>&1 &`).
+  - **Phone -> desktop clipboard is NOT automatic, and that is Android, not a
+    misconfiguration:** Android 10+ forbids background clipboard reads, so the
+    user taps "Send clipboard" on the phone. Desktop -> phone is automatic.
+    (Known platform restriction, not verified here.)
+  - **Zadash is deliberately not a peer:** `kdeconnect` is installed but
+    `kdeconnectd` is not running, and per the user (2026-09-10) it is only a
+    file-versioning server now, so there is never a reason to send a clipboard
+    there. Do not "fix" it. Haven's stale pairing for the old Pixel 4a
+    (`65703ee7...`) was unpaired 2026-09-10.
+
 - **ISP is Flume fiber, not Spectrum, and the house is double-NATted
   (2026-09-02):** Docs said "Spectrum ... via coax" for an unknown length of time;
   it is **Flume fiber** now. Also established: the Flume gateway's router
