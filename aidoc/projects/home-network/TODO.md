@@ -5,6 +5,39 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-09-22**: **Both boxes are ~2 years behind on security updates, and
+  nothing is automating it.** No `unattended-upgrades` is installed (the unit
+  does not even exist on Avalir) and `apt` history shows only occasional manual
+  runs. A curated batch on 2026-09-09 left Haven at **760 upgradable / 515
+  security** (from 813/568) and Avalir at **718 / 492** (from 773/547).
+  **Mechanism worth knowing:** plain `apt-get upgrade` (NOT `full-upgrade`)
+  refuses to install new packages, and a kernel bump arrives as a *new*
+  `linux-image-<ver>`, so it holds the kernel back by itself; dry-runs then give
+  ~700 packages with 0 new and 0 removed. Also **build any package list from
+  what is actually installed**, or `apt-get install` silently adds new packages
+  (`imagemagick` is on Haven but not Avalir).
+  **What the 2026-09-09 batch already covered** (48 packages on Haven, 50 on
+  Avalir, ranked by pending-CVE count): the untrusted-input parsers.
+  `libwebkit2gtk-4.0-37` 2.38.6 to 2.50.4 was the big one at hundreds of CVEs,
+  and it is not obscure here since zenity, yelp, font-manager and xreader all
+  link it; then openssl, curl, ghostscript, openssh, libtiff, libxml2,
+  libarchive, poppler, rsync, perl, expat, nss, and the image and font libraries.
+  **What remains is the reboot tier**, deliberately untouched: `libc6`,
+  `systemd`/`udev`, the X session core (`xserver-xorg-core`, `libgtk-3-0`), and
+  the kernel. Keeping the X core out is what made the batch safe to run live.
+  Note that libraries only take effect for newly started processes, so
+  long-lived ones (the 8-month `screen` session, browsers, `tailscaled`) hold
+  stale code until restarted, and a reboot here costs **a LUKS passphrase at the
+  console** plus every detached process.
+  **Haven's kernel is load-bearing:** the Feb 2026 move from 6.1-oem to
+  6.8-generic is what fixed the i915 crashes, and a stale
+  `linux-image-6.1.0-1022-oem` still sits alongside the running
+  6.8.0-100-generic. Kernel work must stay on the generic/hwe lineage (6.8.0-138
+  is available) and must not leave the box booting the oem one. Avalir has the
+  same two-lineage mess. Installing `needrestart` (absent on both) would make the
+  library tier much easier to judge. _(added 2026-09-09 while doing the vim CVE
+  upgrade; curated batch completed the same day)_
+
 - **anytime (when it recurs)**: **Haven's intermittent screen blinking.** Brief
   sub-second loss of the whole image, in clusters of 2 – 5, roughly 15 – 30 s
   apart, uncorrelated with typing. Ran 2026-09-08 for about 35 minutes, stopped
@@ -28,23 +61,6 @@ skill scans this file on load and surfaces due/pending items.
   DPMS blank is untested rather than cleared**, since the logger only started
   after the symptom had stopped. _(added 2026-09-08 during the screen-blink
   investigation)_
-
-- **anytime (next time Haven's battery runs flat, which is happening often)**:
-  **Confirm the double-sleep fix held.** On 2026-09-01 a critical battery slept
-  Haven **twice**: UPower ran `hybrid-sleep`, then mate-power-manager hibernated
-  the box again on resume. Fixed by setting MATE's `action-critical-battery` to
-  `nothing` (`local/haven/dconf-load-custom-overrides`), so UPower acts alone.
-  What success looks like:
-
-      journalctl -b 0 -k --grep 'hibernation entry'
-
-  should show exactly **one** entry per flat battery, and the wake from the
-  power button should be instant with **no LUKS passphrase** (hybrid-sleep
-  resumes from RAM; the disk image is only insurance). A passphrase prompt means
-  something slept a second time and dropped the S3 state. If so, the next
-  suspects are `org.mate.power-manager` `action-low-ups` / `action-critical-ups`,
-  and the `handle-*-key` logind settings. _(added 2026-09-01 after the field
-  test)_
 
 - **2026-10-01**: **Revisit Haven's 32 GiB `/swapfile` sizing against real data.**
   systemd only hibernates when `Active(anon)` fits in free swap. At 40 minutes'
@@ -801,7 +817,7 @@ skill scans this file on load and surfaces due/pending items.
   a new folder definition on the receiving side and a per-device "send only"
   config on the phone. _(added 2026-05-25 during phone replacement session)_
 
-- **2026-08-21**: Vim control-key-map heisenbug, CHECK whether the vim 9.2 trial
+- **2026-09-22**: Vim control-key-map heisenbug, CHECK whether the vim 9.2 trial
   held. APPLIED 2026-07-31 (Avalir only, timer only): the vim 9.2.0881 AppImage
   lives at `~/local/vim/vim` and the `timer` alias in `rc/tcshrc` now invokes it
   explicitly instead of `vi`; `rc/vim-timer` gained `:let g:nogx = 1` to kill a
@@ -834,8 +850,11 @@ skill scans this file on load and surfaces due/pending items.
   (b) **`apt upgrade` will NOT fix it** -- the full `apt-get changelog vim`
   mentions modifyOtherKeys only in 8.1.2261 (2019, unrelated) and never cites
   #9014/#11403/#11413; every `-1ubuntu2.x` is CVE-only.
-  (c) a plain `apt upgrade` to `.34` is still worth doing for the CVEs, just not
-  for this bug.
+  (c) **DONE 2026-09-09**: taken on both boxes to `.36`, not the `.34` this note
+  used to name (`.35` exists only because the `CVE-2026-28417` fix was
+  incomplete). Avalir `.11` and Haven `.8`, both to `2:8.2.3995-1ubuntu2.36`: 84
+  CVEs, 5 packages, no reboot, and the trial was undisturbed (pid 21425 verified
+  alive afterward). Fixes nothing for the control-key bug, as expected.
   Also settled 2026-07-31: the fix is patch **9.0.0930** (`'keyprotocol'`), NOT
   "PR #11413 / 9.0.0954" as older notes said -- that PR was closed unmerged. And
   the terminal stack (once TBD) is `SCREEN -S base`, a PPID-1 daemon with TWO
@@ -849,25 +868,30 @@ skill scans this file on load and surfaces due/pending items.
   See `summary:vim-control-key-map-bug.md`: the 2026-07-19 section for the
   mechanism and the getchar()=20 correction, the 2026-07-31 sections for the
   workaround disproof, the costed routes, and what was deployed.
-  **Interim reading 2026-08-16 (partial, and the session clock just reset):** the
-  trial ran **16 days clean**, 2026-07-31 17:50 to 2026-08-16 21:44 (`VimLeave`,
-  as the box went down), with **zero recurrences**. All three `broken-*` captures
-  in `~/local/log/vimkeys/` predate the trial: 2026-05-29, 2026-07-19, and
-  2026-07-31 **16:03**, that last one ~1h47m *before* the 17:50 start. But the
-  power-outage shutdown ended that session, and the timer vim restarted at
-  22:24:11 (`VimEnter pid=21425`), still on the AppImage (the `.mount_vim*`
-  binary plus the `~/local/vim/vim` launcher, i.e. the expected two-process
-  signature). **Calibrate the verdict accordingly:** the bug needs a
-  *long-running* session to manifest, so on 2026-08-21 you will be reading a
-  5-day-old session, not a 21-day one, and the 16 clean days sit inside the
-  historical inter-capture gaps (May 29 to Jul 19 is 51 days; Jul 19 to Jul 31 is
-  12), so an unchanged setup could plausibly have produced the same quiet stretch.
-  Directional, not conclusive: consider extending the trial rather than declaring
-  a win on 2026-08-21.
+  **Reading 2026-09-09: still clean, still NOT conclusive, do not declare a win
+  yet.** Zero recurrences across **40 days** of trial, in two sessions: 16 d
+  (ended by the 2026-08-16 power outage) and the current one, **24 d and still
+  running** (`VimEnter pid=21425`, 2026-08-16 22:24:11, still the AppImage per
+  the two-process `.mount_vim*` signature). All three `broken-*` captures
+  predate the trial.
+  **Why that is not enough, quantified.** Session ages at the three breakages
+  were **1 d, 15 d, 11 d**, so 24 clean days does beat every session that broke.
+  But the unfixed 8.2 setup also produced a clean session of **35 d 21 h**
+  (2026-05-29 to 2026-07-04) that the current one has NOT yet matched, and 3
+  breakages in 65 days of pre-trial exposure is 1 per 21.7 days, making 40 clean
+  days a ~**16%** coincidence. Roughly 1 sigma: directional, not a result.
+  **Two milestones, both free (just do not restart the timer vim):**
+  - **2026-09-21 19:18**: current session passes the 35 d 21 h record. The
+    meaningful one, and what this item is dated for. Any Avalir reboot resets it.
+  - **2026-10-04**: cumulative exposure reaches 65 days, where a clean run hits
+    p<0.05. Robust to restarts.
+  Captures are user-triggered (`TimerDump`), not automatic, so "no `broken-*`
+  file" means the user did not hit it, not that a detector proved absence: the
+  same is true of the three historical captures, so the comparison holds.
   _(added 2026-05-27, cause identified + workaround applied 2026-07-19, workaround
   disproved / options re-scoped / vim 9.2 trial deployed 2026-07-31 during the
-  third live capture; interim reading added 2026-08-16 after the power-outage
-  reboot)_
+  third live capture; interim reading 2026-08-16 after the power-outage reboot;
+  re-read and re-dated 2026-09-09 with the session-length analysis)_
 
 - **anytime**: Reconcile the screen `rc` files with the repo. User flagged this as
   **"might be more complicated than you think"** and wants it done when there is
@@ -897,6 +921,23 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-01~~: **Double-sleep fix confirmed held, in a real field test.** AC
+  cord came loose 2026-09-09; battery ran down to the critical threshold, and
+  the machine hibernated **unattended** for the second time since the Sep 1
+  fix. `journalctl -b 0 -k --grep 'hibernation entry'` shows exactly **one**
+  entry for the day, so no recurrence. Monotonic timestamps put the
+  freeze/image-write/S3-entry sequence at ~65 s (matching the Aug 31 baseline),
+  after which the box sat suspended in S3 **~3 hours** (17:53 – 20:55 PDT)
+  before charging resumed and it woke instantly with **no LUKS passphrase**:
+  proven by an unchanged boot ID (`825606df...`, continuous since 2026-08-31)
+  rather than by say-so. `GetCriticalAction` still reports `HybridSleep`, so
+  none of the four load-bearing pieces degraded. The wake logged a new,
+  self-recovered `xhci_hcd 0000:00:0d.0: xHC error in resume, USBSTS 0x401,
+  Reinit`, not investigated since nothing else misbehaved. The
+  journal-timestamp trap this diagnosis turned up is recorded in the README's
+  "Haven's battery" section.
+  _(added 2026-09-01 after the field test, confirmed 2026-09-09)_
 
 - ~~2026-09-03~~: **Exit node on quin: abandoned deliberately, and the advertisement removed.** quin appeared in
   `tailscale exit-node list` and its tunnel is healthy (`tailscale ping`, 0%
