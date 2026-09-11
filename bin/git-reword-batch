@@ -10,12 +10,13 @@ use POSIX				qw< strftime >	;
 
 
 opts <<'-';
-	[-D] -r <repo> { -p -c <count> [-o <file>] | -a <file> [-q <devices>] | -R | -s }
+	[-D] -r <repo> { -p -c <count> [-o <file>] [-H] | -a <file> [-q <devices>] | -R | -s }
 	-D : debug mode
 	-r : <path> of the repo to operate on (REQUIRED; never inferred from cwd)
 	-p : propose; writes an editable message file for the OLDEST unpushed commits
 	-c : how many <count> unpushed commits to include, oldest first, or `all`
 	-o : <file> to write the proposal to (default: a temp file, whose path is printed)
+	-H : include hand-written commits too (default: only messages an agent signed)
 	-a : apply the <file> proposed by -p, after you have edited it
 	-q : comma-separated <devices> to treat as quiet even though Syncthing cannot reach them
 	-R : roll the branch back to the pre-rewrite head recorded in the journal
@@ -81,14 +82,39 @@ sub do_propose
 	# first: that is both the order `vc push-some` will send them and the order a human reads them.
 	my @targets = (reverse @unpushed)[0 .. $n - 1];
 
+	# Rewording a message the user typed himself is an irritation, not a service.  They stay listed
+	# in the header: silently shrinking the batch would look like the script had lost commits.
+	my @skipped;
+	unless ($OPT{H})
+	{
+		my @agent;
+		foreach my $sha (@targets)
+		{
+			if (ai_authored($sha))
+			{
+				push @agent, $sha;
+			}
+			else
+			{
+				push @skipped, { short   => git_out('rev-parse', '--short', $sha),
+				                 subject => git_out('log', -1 => '--format=%s', $sha) };
+			}
+		}
+		fatal("all $n commits in range are hand-written; nothing to propose (-H includes them)")
+				unless @agent;
+		@targets = @agent;
+	}
+
 	my $out = $OPT{o} ? path($OPT{o}) : path(tempdir(CLEANUP => 0))->child('reword-msgs.txt');
 	my $fh = $out->openw_utf8;
-	print $fh proposal_header($n, scalar @unpushed);
+	print $fh proposal_header(scalar @targets, $n, scalar @unpushed, \@skipped);
 	print $fh proposal_block($_) foreach @targets;
 	close $fh;
 
 	say "$out";
-	say STDERR "proposal for $n of " . @unpushed . " unpushed commits in $conf->{name}";
+	my $note = @skipped ? sprintf(" (%d hand-written, skipped)", scalar @skipped) : "";
+	say STDERR sprintf("proposal for %d of the oldest %d unpushed commits in %s%s; %d unpushed in all",
+			scalar @targets, $n, $conf->{name}, $note, scalar @unpushed);
 	return;
 }
 
@@ -250,16 +276,45 @@ sub rewrite_in_clone
 	return sh(git => -C => $CLONE_DIR, qw< rev-parse HEAD >);
 }
 
-
 ######################################################################
 # proposal file
 
+# `/x-commit` closes every message it writes with an attribution block, so its presence is what
+# separates an agent's message from one the user typed.  Only the tail is examined: a message that
+# merely quotes the block--a commit to `/x-commit` itself, say--is not one an agent signed.
+sub ai_authored
+{
+	my ($sha) = @_;
+	state $AI_MARK = qr{
+		Generated \b [^\n]* \[Claude \s Code\] \( https://claude\.ai/code \)
+	|	^ Co-Authored-By: \s* Claude \b
+	}xi;
+	my $msg = git_out('log', -1 => '--format=%B', $sha);
+	my @lines = split /\n/, $msg;
+	my $from = @lines > 4 ? $#lines - 3 : 0;
+	return scalar grep { /$AI_MARK/ } @lines[$from .. $#lines];
+}
+
 sub proposal_header
 {
-	my ($n, $total) = @_;
-	return <<"HDR";
+	my ($proposed, $n, $total, $skipped) = @_;
+	# With nothing skipped the two counts are the same number twice, so say it once.
+	my $scope = @$skipped ? "$proposed of the oldest $n unpushed commits ($total unpushed in all)"
+	                      : "the oldest $n of $total unpushed commits";
+	my $hdr = <<"TOP";
 #~ git-reword-batch proposal: $conf->{name}
-#~ $n of $total unpushed commits, OLDEST first (the order `vc push-some` will send them).
+#~ $scope, OLDEST first
+#~ (the order `vc push-some` will send them).
+TOP
+	if (@$skipped)
+	{
+		my $verb = @$skipped == 1 ? "commit in range is" : "commits in range are";
+		$hdr .= "#~\n";
+		$hdr .= "#~ " . @$skipped . " hand-written $verb skipped: only messages an agent\n";
+		$hdr .= "#~ signed get reworded.  Re-run with -H to include these too.\n";
+		$hdr .= sprintf("#~   %s  %s\n", $_->{short}, $_->{subject}) foreach @$skipped;
+	}
+	$hdr .= <<'BOT';
 #~
 #~ Each block is one commit.  The `#|` lines are the ORIGINAL message, kept for
 #~ reference and ignored on read.  Everything else in the block is the NEW message:
@@ -268,7 +323,8 @@ sub proposal_header
 #~ Do not reorder blocks or edit the `=== <sha> ===` lines.
 #~ Lines starting with `#~` are stripped.
 
-HDR
+BOT
+	return $hdr;
 }
 
 sub proposal_block

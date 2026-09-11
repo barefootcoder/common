@@ -1,6 +1,6 @@
 ---
 name: x-reword
-description: Revise the messages of already-made, unpushed commits.  Invoke when the user wants to fix, trim, or reword commit messages before a push (typically ahead of `vp1`/`vc push-some`), or says something like "clean up those commit messages" or "these are too verbose".  Handles the OLDEST unpushed commits, since those are the ones that get pushed first.  Do NOT invoke to write a message for a commit that has not been made yet: that is `/x-commit`.
+description: Revise the messages of already-made, unpushed commits.  Invoke when the user wants to fix, trim, or reword commit messages before a push (typically ahead of `vp1`/`vc push-some`), or says something like "clean up those commit messages" or "these are too verbose".  Handles the OLDEST unpushed commits, since those are the ones that get pushed first.  Rewords only the commits an agent wrote: messages the user typed himself are left alone.  Do NOT invoke to write a message for a commit that has not been made yet: that is `/x-commit`.
 allowed-tools: Bash(bin/git-reword-batch *), Bash(~/.claude/skills/x-reword/scripts/chunk-proposal *), Bash(git log*), Bash(git show*), Bash(git status*), Bash(git-helper-local-commits*), Read, Edit, Write, Skill, Agent, AskUserQuestion
 ---
 
@@ -8,6 +8,7 @@ allowed-tools: Bash(bin/git-reword-batch *), Bash(~/.claude/skills/x-reword/scri
 
 You are revising the commit messages of commits that already exist but have not been pushed.
 The tree is never touched: only commit objects are rewritten.
+Nor are the user's own messages: only what an agent wrote is in scope.
 
 **The mechanical work belongs to `bin/git-reword-batch`.  Never run `git rebase` yourself.**
 These repos are shared between machines by Syncthing, so a rebase in the live repo moves the
@@ -26,8 +27,15 @@ bin/git-reword-batch -r <repo> -p -c <n|all> -o <file>
 ```
 
 `-c all` takes every unpushed commit.  The script prints the proposal path and reports the
-denominator (`proposal for 44 of 81 unpushed commits`) so the scope is visible before anyone
-starts editing.
+denominator (`proposal for 40 of the oldest 44 unpushed commits in common (4 hand-written,
+skipped); 106 unpushed in all`) so the scope is visible before anyone starts editing.
+
+The proposal holds only the commits an agent wrote: `/x-commit` signs every message it produces
+with an attribution block, and one without it was typed by the user.  The script drops those and
+names them in the header.  `-H` includes them anyway, and is for the user to ask for by name.
+
+`-c` counts commits **in range**, not blocks to edit: `-c 44` is still the oldest 44 unpushed,
+and however many of those an agent wrote is what you get.
 
 ## Step 2: Read the proposal and draft improvements
 
