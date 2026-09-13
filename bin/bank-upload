@@ -1,0 +1,123 @@
+#! /usr/bin/env perl
+#
+# bank-upload: replace the Budget sheet's raw import tabs with the files the banks
+#              (or bank-trans) produce.
+
+use myperl::Script NO_SYNTAX => 0;		# we load myperl::GSheets, a class-based module that needs the syntax keywords
+use autodie ':all';
+
+use File::Glob ();
+use Text::ParseWords ();
+
+use myperl::GSheets;
+
+
+const our $SPREADSHEET	=> '1zdBbd9_fiPJHMjkgupe4oUX3m7cPHOckoMOI7uVjE9U';
+const our $KEY_FILE		=> "$ENV{HOME}/common/aidoc/projects/home-network/private/gsheets-ccode-api-key-config.json";
+
+# `input` is RAW where nothing but a human ever reads the tab, and USER_ENTERED where
+# the sheet computes off it: AltruistData filters on `Amount <> 0`, which only works
+# if "$62.85" arrives as the number 62.85 rather than as text.
+const our @SOURCES =>
+(
+	{ account => 'ally',     tab => 'ledger',          file => 'ledger.{tsv,csv}',
+	                                                  format => 'tsv', input => 'RAW'          },
+	{ account => 'ally',     tab => 'cat',             file => 'cat.{tsv,csv}',
+	                                                  format => 'tsv', input => 'RAW'          },
+	{ account => 'ally',     tab => 's-ledger',        file => 's-ledger.{tsv,csv}',
+	                                                  format => 'tsv', input => 'RAW'          },
+	{ account => 'ally',     tab => 's-cat',           file => 's-cat.{tsv,csv}',
+	                                                  format => 'tsv', input => 'RAW'          },
+	{ account => 'altruist', tab => 'AltruistRawData', file => '*Activity*.csv',
+	                                                  format => 'csv', input => 'USER_ENTERED' },
+);
+
+opts <<'-';
+	[-n] [-d <dir>] [-a <account>]
+	-n : dry run; report what would change, write nothing
+	-d : read the downloaded files from <dir> (default: /tmp)
+	-a : restrict to one <account> (ally or altruist; default: all of them)
+	Replaces each raw import tab with the contents of its file.  Where more than one
+	file matches, the most recently modified one wins.  A tab that already matches its
+	file is left alone, so this is always safe to re-run.
+-
+
+
+my $dir     = $OPT{d} // '/tmp';
+my @sources = grep { not $OPT{a} or $_->{account} eq $OPT{a} } @SOURCES;
+usage_error("no such account: $OPT{a}") unless @sources;
+
+my $gs    = myperl::GSheets->new( key_file => $KEY_FILE, spreadsheet_id => $SPREADSHEET );
+my $props = $gs->sheet_props;
+
+my $changed = 0;
+foreach my $source (@sources)
+{
+	my $tab = $source->{tab};
+	my ($file, $rows) = read_data($dir, $source);
+	my $count = @$rows;
+
+	if ( exists $props->{$tab} and same_data($rows, $gs->get_values($tab)) )
+	{
+		say "$tab: already matches $file ($count rows)";
+		next;
+	}
+
+	++$changed;
+	if ($OPT{n})
+	{
+		say "$tab: would replace with $file ($count rows)";
+		next;
+	}
+
+	$gs->batch_update([ { addSheet => { properties => { title => $tab } } } ]) unless exists $props->{$tab};
+	$gs->clear_values($tab);
+	$gs->set_values("$tab!A1", $rows, $source->{input});
+	say "$tab: replaced with $file ($count rows)";
+}
+
+say "$ME: every import tab was already current" unless $changed;
+
+
+# bank-trans writes .tsv now but wrote .csv until recently, and Altruist stamps the
+# download date into its filename.
+# bsd_glob rather than glob, because glob splits patterns on whitespace and the
+# Altruist downloads have spaces in their names.
+func read_data ($dir, $source)
+{
+	my @matches = sort { -M $a <=> -M $b } grep { -f } File::Glob::bsd_glob("$dir/$source->{file}");
+	fatal("can't find $dir/$source->{file}") unless @matches;
+	my $file = $matches[0];
+
+	open my $fh, '<', $file;
+	my @lines = <$fh>;
+	close $fh;
+	fatal("$file is empty") unless @lines;
+
+	$lines[0] =~ s/^\x{feff}//;						# the Altruist download is UTF-8 with a BOM
+	chomp @lines;
+	s/\r$// foreach @lines;
+
+	my @rows = $source->{format} eq 'csv'
+			? map { [ map { $_ // '' } Text::ParseWords::parse_line(',', 0, $_) ] } @lines
+			: map { [ split /\t/, $_, -1 ] } @lines;
+
+	return ($file, \@rows);
+}
+
+
+# Sheets drops trailing empty cells on the way back out.
+func same_data ($ours, $theirs)
+{
+	return normalized($ours) eq normalized($theirs);
+}
+
+func normalized ($rows)
+{
+	return join "\n", map
+	{
+		my @fields = map { $_ // '' } @$_;
+		pop @fields while @fields and $fields[-1] eq '';
+		join "\t", @fields;
+	} @$rows;
+}

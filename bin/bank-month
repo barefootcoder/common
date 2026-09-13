@@ -1,0 +1,68 @@
+#! /bin/bash
+#
+# bank-month: drive the monthly bank balancing.  Each step decides for itself whether it
+#             has anything left to do, so an interrupted run is simply re-run.
+
+. ~/bin/bash_funcs
+
+: ${data_dir:=/tmp}
+: ${sources:="ledger cat s-ledger s-cat"}
+: ${downloads:="transactions.csv s-transactions.csv"}
+: ${altruist_glob:="*Activity*.csv"}
+
+noaction=
+
+usage()
+{
+	cat <<-EOT
+		usage: $ME [-n] [-d <dir>]
+		    -n : dry run; passed through to each step, so nothing is written
+		    -d : directory holding the downloads (default: $data_dir)
+		Runs bank-upload and bank-post for Ally, then for Altruist.  Generating Ally's
+		files is bank-data's job and stays yours to run, as does downloading Altruist's
+		activity report: this only checks that both have been done.
+	EOT
+	exit
+}
+
+while getopts 'nd:h' opt
+do
+	case $opt in
+		n)	noaction=-n						;;
+		d)	data_dir=$OPTARG				;;
+		h)	usage							;;
+		*)	usage_error "unknown option"	;;
+	esac
+done
+
+
+# Check every input before writing anything: a missing download should send you back to
+# your browser with the sheet untouched, not halfway through the month's balancing.
+for f in $sources
+do
+	file=$data_dir/$f.tsv
+	[[ -r $file ]] || file=$data_dir/$f.csv
+	[[ -r $file ]] || die "no $data_dir/$f.tsv or .csv -- run bank-data first"
+
+	for download in $downloads
+	do
+		[[ -r $data_dir/$download && $data_dir/$download -nt $file ]] \
+				&& die "$file is older than $data_dir/$download -- re-run bank-data"
+	done
+done
+
+compgen -G "$data_dir/$altruist_glob" >/dev/null \
+		|| die "no Altruist activity report matching $data_dir/$altruist_glob -- download it first"
+
+
+echo "== replacing the Ally import tabs"
+bank-upload $noaction -a ally -d "$data_dir" || die "bank-upload (ally) failed"
+
+echo "== posting to the Ally ledger tabs"
+bank-post $noaction -a ally -d "$data_dir" || die "bank-post (ally) failed"
+
+echo "== replacing the Altruist raw tab"
+bank-upload $noaction -a altruist -d "$data_dir" || die "bank-upload (altruist) failed"
+
+echo "== posting to the Altruist ledger tab"
+bank-post $noaction -a altruist -d "$data_dir" || die "bank-post (altruist) failed"

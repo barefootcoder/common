@@ -1,0 +1,318 @@
+#! /usr/bin/env perl
+#
+# bank-post: post new transactions into the Budget sheet's live ledger tabs
+
+use myperl::Script NO_SYNTAX => 0;		# we load myperl::GSheets, a class-based module that needs the syntax keywords
+use autodie ':all';
+
+use myperl::GSheets;
+use JSON::PP ();
+
+
+const our $SPREADSHEET	=> '1zdBbd9_fiPJHMjkgupe4oUX3m7cPHOckoMOI7uVjE9U';
+const our $KEY_FILE		=> "$ENV{HOME}/common/aidoc/projects/home-network/private/gsheets-ccode-api-key-config.json";
+const our $FIELDS		=> 6;
+
+# Adding an account takes nothing but another entry here.
+const our @ACCOUNTS =>
+(
+	{
+		name		=>	'ally',
+		id_format	=>	'^\d+$',
+		targets		=>	[
+			{ tab => 'AllyChecking',               from => { kind => 'file', file => 'ledger'   } },
+			{ tab => 'AllyCheckingCategorization', from => { kind => 'file', file => 'cat'      } },
+			{ tab => 'AllySavings',                from => { kind => 'file', file => 's-ledger' } },
+			{ tab => 'AllySavingsCategorization',  from => { kind => 'file', file => 's-cat'    } },
+		],
+		cross_check	=>	[
+			[ 'AllyChecking', 'AllyCheckingCategorization' ],
+			[ 'AllySavings',  'AllySavingsCategorization'  ],
+		],
+	},
+	{
+		name		=>	'altruist',
+		# A malformed ID means AltruistData's per-row formulae ran out before its raw
+		# data did, which would otherwise post IDs that collide.
+		id_format	=>	'^\d{8}-\d+$',
+		targets		=>	[
+			{ tab => 'AltruistSavings',
+			  from => { kind => 'tab', tab => 'AltruistData', first_row => 2, columns => 'B:I' } },
+		],
+		cross_check	=>	[],
+	},
+);
+
+opts <<'-';
+	[-n] [-d <dir>] [-a <account>]
+	-n : dry run; report what would be posted, write nothing
+	-d : read bank-trans's output from <dir> (default: /tmp)
+	-a : restrict to one <account> (ally or altruist; default: all of them)
+	Inserts new transactions at the top of the Budget sheet's ledger tabs, pulling each
+	tab's formats and formulae down into the new rows.  Anything already posted is
+	skipped, so this is always safe to re-run.
+-
+
+
+my $dir      = $OPT{d} // '/tmp';
+my @accounts = grep { not $OPT{a} or $_->{name} eq $OPT{a} } @ACCOUNTS;
+usage_error("no such account: $OPT{a}") unless @accounts;
+
+my $gs    = myperl::GSheets->new( key_file => $KEY_FILE, spreadsheet_id => $SPREADSHEET );
+my $props = $gs->sheet_props;
+
+# Everything is read and checked before anything at all is written.
+my (%source, @plans);
+foreach my $account (@accounts)
+{
+	foreach my $target (@{ $account->{targets} })
+	{
+		$source{ $target->{tab} } = read_source($gs, $dir, $target->{from}, $account->{id_format});
+	}
+	cross_check( @source{ @$_ } ) foreach @{ $account->{cross_check} };
+
+	foreach my $target (@{ $account->{targets} })
+	{
+		my $plan = tab_plan($gs, $props, $target->{tab}, $source{ $target->{tab} });
+		push @plans, $plan if $plan;
+	}
+}
+
+unless (@plans)
+{
+	say "$ME: nothing to post; every transaction is already in the sheet";
+	exit;
+}
+
+say sprintf("%-30s %3d rows at row %d, formulae from column %s", "$_->{tab}:",
+		$_->{rows}, $_->{frozen} + 1, $_->{formulae_at} ? col_name($_->{formulae_at}) : '(none)')
+		foreach @plans;
+
+if ($OPT{n})
+{
+	say "$ME: nothing written (dry run)";
+	exit;
+}
+
+# The API applies a batch atomically, so a failure cannot leave rows inserted with
+# no values pasted into them.
+$gs->batch_update([ map { @{ $_->{requests} } } @plans ]);
+say "$ME: posted " . @plans . " tabs";
+
+
+func read_source ($gs, $dir, $from, $id_format)
+{
+	my $source = $from->{kind} eq 'file' ? read_file($dir, $from->{file}) : read_staging($gs, $from);
+
+	my ($bad) = grep { $source->{ids}[$_] !~ /$id_format/ } 0 .. $#{ $source->{ids} };
+	fatal("$source->{name} row " . ($bad + $source->{first_row}) . " has a malformed ID:"
+			. " '$source->{ids}[$bad]'") if defined $bad;
+
+	return $source;
+}
+
+
+func read_file ($dir, $name)
+{
+	my ($file) = grep { -e } map { "$dir/$name.$_" } qw< tsv csv >;
+	fatal("can't find $dir/$name.tsv (or .csv)") unless $file;
+
+	open my $fh, '<', $file;
+	my $text = do { local $/; <$fh> };
+	close $fh;
+	$text =~ s/\n+$//;
+	fatal("$file is empty") unless length $text;
+
+	my @rows = map { [ split /\t/, $_, -1 ] } split /\n/, $text;
+	my ($bad) = grep { @{ $rows[$_] } != $FIELDS } 0 .. $#rows;
+	fatal("$file line " . ($bad + 1) . " has " . @{ $rows[$bad] } . " fields, not $FIELDS") if defined $bad;
+
+	return { name => $file, first_row => 1, rows => scalar @rows, ids => [ map { $_->[0] } @rows ], text => $text };
+}
+
+
+# AltruistData turns the raw download into exactly the columns AltruistSavings wants.
+func read_staging ($gs, $from)
+{
+	my ($first_col, $last_col) = map { col_num($_) } split /:/, $from->{columns};
+	my $column = col_name($first_col);
+	my $values = $gs->get_values( sprintf('%s!%s%d:%s', $from->{tab}, $column, $from->{first_row}, $column) );
+
+	# filter() spills contiguously, so the first gap is the end of the data
+	my @ids;
+	foreach my $row (@$values)
+	{
+		my $id = $row->[0] // '';
+		last if $id eq '';
+		push @ids, $id;
+	}
+	fatal("$from->{tab} has no rows to post") unless @ids;
+
+	return { name => $from->{tab}, first_row => $from->{first_row}, rows => scalar @ids, ids => \@ids,
+			 from => { %$from, first_col => $first_col, last_col => $last_col } };
+}
+
+
+func cross_check ($ledger, $cat)
+{
+	fatal("$ledger->{name} holds $ledger->{rows} transactions but $cat->{name} holds $cat->{rows}")
+			unless $ledger->{rows} == $cat->{rows};
+
+	my ($bad) = grep { $ledger->{ids}[$_] ne $cat->{ids}[$_] } 0 .. $#{ $ledger->{ids} };
+	fatal("$ledger->{name} and $cat->{name} disagree at line " . ($bad + 1) . ":"
+			. " $ledger->{ids}[$bad] vs $cat->{ids}[$bad]") if defined $bad;
+}
+
+
+func tab_plan ($gs, $props, $tab, $data)
+{
+	my $prop   = $props->{$tab} or fatal("the Budget sheet has no $tab tab");
+	my $frozen = $prop->{frozen_rows};
+	my $wanted = $data->{ids};
+
+	my $column_a = $gs->get_values("$tab!A:A", valueRenderOption => 'UNFORMATTED_VALUE');
+	my @posted = map { defined $_->[0] ? "$_->[0]" : '' } @{$column_a}[ $frozen .. $#$column_a ];
+
+	# An interrupted post would leave empty rows below the headers.  Tidying that up
+	# is not something a script should ever decide to do on its own.
+	my $blanks = 0;
+	++$blanks while $blanks <= $#posted and $posted[$blanks] eq '';
+	fatal("$tab has $blanks empty row(s) below its headers, so an earlier post did not finish.\n"
+			. "       Sort the tab out by hand before running this again.") if $blanks;
+
+	my %present = map { ($_ => 1) } @posted;
+	my $found   = grep { $present{$_} } @$wanted;
+	return if $found == @$wanted;
+	fatal("$tab already holds $found of the " . @$wanted . " transactions in $data->{name}.\n"
+			. "       That is a half-finished post; sort it out by hand.") if $found;
+
+	my ($oldest) = sort { id_cmp($a, $b) } @$wanted;
+	fatal("$data->{name} holds transactions older than the top of $tab ($oldest vs $posted[0]),\n"
+			. "       so they do not belong at the top of it.")
+			if @posted and $posted[0] ne '' and id_cmp($oldest, $posted[0]) <= 0;
+
+	# The two layout rules below--headers are the frozen rows, and formulae start at
+	# the first formula in the top data row--are duplicated in GAS, in
+	# makeNewTransRows() in Budget.gas.  Any change here must be reflected there.
+	my $top_row = $gs->get_values( sprintf('%s!%d:%d', $tab, $frozen + 1, $frozen + 1),
+			valueRenderOption => 'FORMULA' );
+	my @cells = map { $_ // '' } @{ $top_row->[0] // [] };
+	my ($formulae_at) = grep { $cells[$_ - 1] =~ /^=/ } 1 .. @cells;
+
+	my $rows   = $data->{rows};
+	my $id     = $prop->{id};
+	my $source = { sheetId => $id, startRowIndex => $frozen + $rows, endRowIndex => $frozen + $rows + 1 };
+	my $target = { sheetId => $id, startRowIndex => $frozen,         endRowIndex => $frozen + $rows     };
+
+	my @requests =
+	(
+		{
+			insertDimension =>
+			{
+				range				=>	{ sheetId => $id, dimension => 'ROWS',
+										  startIndex => $frozen, endIndex => $frozen + $rows },
+				inheritFromBefore	=>	JSON::PP::false,
+			},
+		},
+	);
+	if ($formulae_at)
+	{
+		push @requests, copy_paste($source, $target, 0, $formulae_at - 1, 'PASTE_FORMAT'),
+						copy_paste($source, $target, $formulae_at - 1, $prop->{columns}, 'PASTE_NORMAL');
+	}
+	else
+	{
+		push @requests, copy_paste($source, $target, 0, $prop->{columns}, 'PASTE_FORMAT');
+	}
+	push @requests, paste_request($props, $data, $id, $frozen, $rows);
+
+	return { tab => $tab, rows => $rows, frozen => $frozen, formulae_at => $formulae_at, requests => \@requests };
+}
+
+
+# A file's rows go in as text for Sheets to parse, exactly as a paste of the file would.
+func paste_request ($props, $data, $id, $frozen, $rows)
+{
+	if (defined $data->{text})
+	{
+		return
+		{
+			pasteData =>
+			{
+				coordinate	=>	{ sheetId => $id, rowIndex => $frozen, columnIndex => 0 },
+				data		=>	$data->{text},
+				type		=>	'PASTE_VALUES',
+				delimiter	=>	"\t",
+			},
+		};
+	}
+
+	my $from = $data->{from};
+	my $prop = $props->{ $from->{tab} } or fatal("the Budget sheet has no $from->{tab} tab");
+	return
+	{
+		copyPaste =>
+		{
+			source		=>	{ sheetId			=>	$prop->{id},
+							  startRowIndex		=>	$from->{first_row} - 1,
+							  endRowIndex		=>	$from->{first_row} - 1 + $rows,
+							  startColumnIndex	=>	$from->{first_col} - 1,
+							  endColumnIndex	=>	$from->{last_col}					},
+			destination	=>	{ sheetId			=>	$id,
+							  startRowIndex		=>	$frozen,
+							  endRowIndex		=>	$frozen + $rows,
+							  startColumnIndex	=>	0,
+							  endColumnIndex	=>	$from->{last_col} - $from->{first_col} + 1	},
+			pasteType	=>	'PASTE_VALUES',
+		},
+	};
+}
+
+
+func copy_paste ($source, $target, $from_col, $to_col, $type)
+{
+	return
+	{
+		copyPaste =>
+		{
+			source		=>	{ %$source, startColumnIndex => $from_col, endColumnIndex => $to_col },
+			destination	=>	{ %$target, startColumnIndex => $from_col, endColumnIndex => $to_col },
+			pasteType	=>	$type,
+		},
+	};
+}
+
+
+# IDs are either plain numbers (Ally) or yyyymmdd-sequence (Altruist), so they compare
+# in chunks: a plain string compare would sort "-10" ahead of "-2".
+func id_cmp ($left, $right)
+{
+	my @left  = $left  =~ /(\d+|\D+)/g;
+	my @right = $right =~ /(\d+|\D+)/g;
+	while (@left and @right)
+	{
+		my ($one, $two) = (shift @left, shift @right);
+		my $order = $one =~ /^\d+$/ && $two =~ /^\d+$/ ? $one <=> $two : $one cmp $two;
+		return $order if $order;
+	}
+	return @left <=> @right;
+}
+
+
+func col_name ($col)
+{
+	my $name = '';
+	while ($col)
+	{
+		$name = chr( ord('A') + ($col - 1) % 26 ) . $name;
+		$col  = int( ($col - 1) / 26 );
+	}
+	return $name;
+}
+
+func col_num ($name)
+{
+	my $col = 0;
+	$col = $col * 26 + ord(uc $_) - ord('A') + 1 foreach split //, $name;
+	return $col;
+}

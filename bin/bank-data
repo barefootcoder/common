@@ -16,7 +16,7 @@ echo
 confirm "Continue?" || exit
 echo
 
-bank-trans    $checking >/tmp/ledger.csv
-bank-trans -B $checking >/tmp/cat.csv
-bank-trans    $savings  >/tmp/s-ledger.csv
-bank-trans -B $savings  >/tmp/s-cat.csv
+bank-trans    $checking >/tmp/ledger.tsv
+bank-trans -B $checking >/tmp/cat.tsv
+bank-trans    $savings  >/tmp/s-ledger.tsv
+bank-trans -B $savings  >/tmp/s-cat.tsv
