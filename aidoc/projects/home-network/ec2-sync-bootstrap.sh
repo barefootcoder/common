@@ -95,14 +95,11 @@ if [ -f ~/.local/bin/syncthing ]; then
 else
     mkdir -p ~/.local/bin
     
-    # Get latest version
-    SYNCTHING_URL=$(curl -s https://api.github.com/repos/syncthing/syncthing/releases/latest | \
-                    grep "browser_download_url.*linux-amd64" | grep -v ".asc" | cut -d\" -f4)
-    
-    if [ -z "$SYNCTHING_URL" ]; then
-        # Fallback to known version
-        SYNCTHING_URL="https://github.com/syncthing/syncthing/releases/download/v2.0.8/syncthing-linux-amd64-v2.0.8.tar.gz"
-    fi
+    # Pinned to the cluster baseline on purpose.  Do NOT restore the "latest
+    # release" lookup that used to live here: latest is v2.x, and a v2.x quin
+    # splits the v1 cluster -- see quin-syncthing-downgrade.md for the cleanup.
+    : ${SYNCTHING_VERSION:=v1.30.0}
+    SYNCTHING_URL="https://github.com/syncthing/syncthing/releases/download/$SYNCTHING_VERSION/syncthing-linux-amd64-$SYNCTHING_VERSION.tar.gz"
     
     echo "Downloading from: $SYNCTHING_URL"
     curl -L "$SYNCTHING_URL" | tar xz --strip-components=1 -C ~/.local/bin --wildcards '*/syncthing'
@@ -116,7 +113,14 @@ echo "=== Configuring Syncthing ==="
 # Generate config if it doesn't exist
 if [ ! -f ~/.config/syncthing/config.xml ]; then
     ~/.local/bin/syncthing generate --home ~/.config/syncthing
-    
+
+    # Auto-upgrade is what carried the last quin from v1.30.0 to v2.1.0
+    # overnight and split the cluster.  Kill it before the daemon ever runs.
+    sed -i.bak 's|<autoUpgradeIntervalH>[0-9]*</autoUpgradeIntervalH>|<autoUpgradeIntervalH>0</autoUpgradeIntervalH>|' ~/.config/syncthing/config.xml
+    rm -f ~/.config/syncthing/config.xml.bak
+    grep -q '<autoUpgradeIntervalH>0</autoUpgradeIntervalH>' ~/.config/syncthing/config.xml \
+        || echo "$ME: WARNING: could not disable auto-upgrade -- do it by hand before starting Syncthing"
+
     # Keep default localhost binding for security
     # If remote access needed, use SSH tunneling:
     # ssh -L 8385:localhost:8384 user@ec2-ip
@@ -183,6 +187,14 @@ echo "1. Accept the folder shares when they appear"
 echo "2. Set folder paths to:"
 echo "   - common: /home/${USER}/common"
 echo "   - work: /home/${USER}/work"
+echo "3. Match Avalir's rescan intervals -- the interval is per-device, and a"
+echo "   fresh install defaults to 3600 on every folder, which is how a file"
+echo "   authored here can sit unannounced for an hour:"
+echo "     syncthing cli config folders workproj-ce rescan-intervals set 600"
+echo "     syncthing cli config folders proj-common rescan-intervals set 600"
+echo "4. Sanity-check the pin: syncthing --version should be the cluster"
+echo "   baseline (v1.30.0, unless SYNCTHING_VERSION was overridden), and"
+echo "   autoUpgradeIntervalH should be 0 in ~/.config/syncthing/config.xml."
 echo ""
 echo "To make this fully automated, consider:"
 echo "- Setting autoAcceptFolders=true for this device on desktop"

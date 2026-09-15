@@ -716,6 +716,11 @@ If user asks about EC2 sandbox sync:
 6. For Claude Code: MCP servers are configured via project-scoped `.mcp.json` files
    - After initial sync, restart Claude Code to load the configuration
    - Authenticate with `/mcp` command if using OAuth services
+7. **On a newly built quin**, after the folder shares are accepted: set the
+   rescan interval to 600 on `workproj-ce` and `proj-common` *there* (it is a
+   per-device setting and a fresh install defaults to 3600), and confirm the
+   Syncthing version matches the v1.30.0 cluster baseline. Both steps and the
+   failure they prevent are in `syncthing-troubleshooting.md`.
 
 ## Current Status
 

@@ -15,10 +15,23 @@ ps aux | grep syncthing | grep -v grep
 
 # Check status via API
 API_KEY=$(grep '<apikey>' ~/.config/syncthing/config.xml | sed 's/.*<apikey>\(.*\)<\/apikey>.*/\1/')
-curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce" | python3 -m json.tool
+curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce" | json_pp
 ```
 
 ### On quin (EC2 Instance)
+
+**Getting a shell there (from Avalir):**
+```bash
+# resolves the live sandbox; prints e.g. "-p 8822 bburden@<quin-tailscale-ip>"
+ssh $(sandbox-ssh-target) <command>
+```
+
+Quin's real `sshd` listens on **port 8822**, where ordinary key auth works;
+this is the path `term-quin` takes. Do NOT `ssh` to the bare Tailscale IP:
+port 22 is Tailscale's *own* SSH server, which answers "Tailscale SSH requires
+an additional check" and blocks on a `login.tailscale.com` URL only the user
+can click in a browser. That URL is live only while the ssh attempt is still
+running, so a timed-out attempt strands it.
 
 **Via SSH Tunnel (Recommended):**
 ```bash
@@ -35,8 +48,9 @@ cessh --tunnel 8388:localhost:8384 <INSTANCE_ID>
 # Check if Syncthing is running
 ps aux | grep syncthing | grep -v grep
 
-# Check status via API (no API key required while quin is on the v1.x series)
-curl -s http://127.0.0.1:8384/rest/db/status?folder=workproj-ce | python3 -m json.tool
+# Check status via API (needs the key, exactly as on Avalir)
+API_KEY=$(grep -o '<apikey>[^<]*</apikey>' ~/.config/syncthing/config.xml | sed 's/<[^>]*>//g')
+curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce" | json_pp
 ```
 
 > **Cluster version baseline (post 2026-05-13):** the entire Syncthing
@@ -49,8 +63,9 @@ curl -s http://127.0.0.1:8384/rest/db/status?folder=workproj-ce | python3 -m jso
 > runbook and the May 2026 case studies below for the diagnosed
 > symptoms.
 >
-> If quin ever shows `v2.x` again, the REST API on quin will require an
-> `X-API-Key` header — v1.x doesn't.
+> **The REST API on quin needs an `X-API-Key` header, v1.x or not.** A bare
+> `curl` gets `403 Forbidden` (verified 2026-09-15 against v1.30.0); the key
+> lives in `~/.config/syncthing/config.xml` there, same as on Avalir.
 
 ## Recovering a Previous Version of a Synced File
 
@@ -67,21 +82,29 @@ file's normal relative path, with a timestamp suffix:
 
     /srv/sync_hist/<share>/.stversions/<same/relative/path>/<basename>~YYYYMMDD-HHMMSS.<ext>
 
+Note that `~/common` rides in the `proj` share, so a file at
+`~/common/<rel>` archives under `/srv/sync_hist/proj/.stversions/common/<rel>`
+(verified 2026-09-14); there is no separate `common` share.
+
 The stamp goes **before** the extension, not after the full filename:
 `TODO.md` archives as `TODO~20260908-150102.md`, NOT `TODO.md~20260908-150102`.
 Globbing for the latter finds nothing, which reads as "no history for this
 file" and is wrong.
 
 The `~YYYYMMDD-HHMMSS` is *when that version was superseded* (archived), not when
-it was written -- so the copy you want is the newest suffix from *before* the
-damage.
+it was written.  So the copy you want is the **first stamp at or after the
+damage**, not the newest one before it: the good version is archived at the
+moment the bad write displaces it, giving it a stamp a few seconds *later* than
+the damage.  Reaching for the newest stamp before the damage silently hands you
+the second-newest version, which is right only when nothing was edited in
+between.
 
 **Procedure (read-only; needs Zadash up):**
 1. `ssh zadash` (remote login shell is tcsh -- drive anything non-trivial with a
    `bash -s` heredoc; see the README ssh-quoting note).
 2. Map the file to its share + relative path and list its history:
    `ls /srv/sync_hist/<share>/.stversions/<relative/dir>/ | sort`
-3. Pick the newest timestamp before the damage; diff/extract just what you need.
+3. Pick the first timestamp at or after the damage; diff/extract what you need.
    (The `.stversions` copies are on Zadash's own disk, so this works even when
    `/export/<share>` isn't sshfs-mounted there.)
 4. Hand the recovered bytes back. Do NOT blind-overwrite the live synced file --
@@ -186,8 +209,12 @@ chmod 755 /var/local/CE-src/path/to/file  # for executable files
 - In Syncthing folder settings, set "Full Rescan Interval" to 3600 seconds (1 hour)
 - This catches anything inotify misses with minimal overhead
 - For the highest-churn quin-shared folders (`workproj-ce`, `proj-common`),
-  this is currently set to **600 seconds** — see the May 2026 case study below
-  for the reasoning.
+  this is set to **600 seconds**: see the May 2026 case study below for the
+  reasoning.
+- **Set it on both ends.** The interval is per-device: it governs when *that*
+  box notices its own disk drifting from its own index, so lowering it on
+  Avalir does nothing for a file authored on quin. Until 2026-09-15 the 600
+  had only ever been applied on Avalir (see the September 2026 case study).
 
 #### Case Study: Modified File Not Propagating (April 2026)
 
@@ -201,7 +228,7 @@ status on Avalir was `idle` with `needFiles: 0` — Syncthing thought everything
 API_KEY=$(grep '<apikey>' ~/.config/syncthing/config.xml | sed 's/.*<apikey>\(.*\)<\/apikey>.*/\1/')
 curl -s -H "X-API-Key: $API_KEY" \
   "http://127.0.0.1:8384/rest/db/file?folder=workproj-ce&file=aidoc/projects/devops-scripts/README.md" \
-  | python3 -m json.tool
+  | json_pp
 
 # Compare with what's actually on disk
 ls -la $CEROOT/aidoc/projects/devops-scripts/README.md
@@ -244,6 +271,9 @@ Syncthing into noticing the file, which then propagated within seconds.
   shared with quin (`workproj-ce`, `proj-common`). The hourly safety net felt too
   loose given the version mismatch. *Once the cluster is re-aligned and stable,
   these can be relaxed back to `3600`.*
+  **Correction (2026-09-15):** that change landed on Avalir only; quin kept
+  `3600` everywhere until it was matched by hand, which cost us the September
+  case below.
 - New helper script `bin/synudge` — takes a directory or a file (parent dir
   is used) and POSTs the corresponding `/rest/db/scan?folder=...&sub=...`
   request, auto-detecting the enclosing Syncthing folder. Use this as a
@@ -315,6 +345,44 @@ When that happens, rescan the *authoring* box. And note we did NOT just lower
 `rescanIntervalS` here as we did for the quin folders: `export-music` is ~27k
 files, so an on-demand subtree kick (4 files) is both cheaper and immediate,
 versus a periodic full-folder scan bounded by the interval.
+
+#### Case Study: Index Update Believed Delivered but Absent (September 2026)
+
+**Problem:** an agent on quin wrote
+`aidoc/ticket-docs/CLASS-1132/jira-comment=20260915-qa-test-plan.jira` under
+`/var/local/CE-src`. Twenty minutes later it still did not exist on Avalir, and
+*both* ends read as healthy: `state: idle` and `needFiles: 0` on each.
+
+**Diagnosis: the file counts disagree by exactly one.**
+```bash
+# same folder, both boxes
+curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce"
+#   quin:   globalFiles 42894
+#   Avalir: globalFiles 42893
+```
+
+Quin held a complete, correct record for the file (`local` and `global` both
+present, `sequence` 64833, `modifiedBy` quin's own device ID), so quin's
+scanner had seen the write: this was *not* a missed inotify event, unlike every
+earlier case here. Avalir's `/rest/db/file` for that name returned "No such
+object in the index", while Avalir's `/rest/db/completion` for quin reported
+`completion: 100`, `needItems: 0` at `sequence` 64836—past the missing file's
+own sequence. Both ends believed the index update had been delivered; only one
+of them had it.
+
+**Fix: a targeted rescan on the *origin* box**, which re-announced the file;
+Avalir had it within seconds:
+```bash
+# on quin
+~/common/conf/ai/devtools/syncthing-rescan workproj-ce aidoc/ticket-docs/CLASS-1132
+```
+
+**Lesson:** try the rescan even when the origin's database is already correct.
+The trap is reasoning "the scanner already indexed it, so a rescan changes
+nothing": a rescan also *re-announces*, and a dropped index update is exactly
+what needs re-announcing. When both ends claim to be in sync
+and a file is still missing, compare `globalFiles` across them: a single-entry
+gap is the one symptom that `needFiles: 0` and `completion: 100` cannot hide.
 
 #### Case Study: Cluster Realignment via quin Downgrade (May 2026)
 
@@ -447,10 +515,10 @@ tail -f ~/.config/syncthing/syncthing.log
 ```bash
 # Get detailed folder status (shows errors, file counts, sync state)
 API_KEY=$(grep '<apikey>' ~/.config/syncthing/config.xml | sed 's/.*<apikey>\(.*\)<\/apikey>.*/\1/')
-curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce" | python3 -m json.tool
+curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=workproj-ce" | json_pp
 
 # Check for errors specifically
-curl -s -H "X-API-Key: $API_KEY" http://127.0.0.1:8384/rest/system/error | python3 -m json.tool
+curl -s -H "X-API-Key: $API_KEY" http://127.0.0.1:8384/rest/system/error | json_pp
 ```
 
 ## Standard Synced Folders

@@ -85,6 +85,28 @@ skill scans this file on load and surfaces due/pending items.
   after the symptom had stopped. _(added 2026-09-08 during the screen-blink
   investigation)_
 
+- **anytime**: Open a Google support ticket to get `youtube-uploader-483105`
+  published to Production. The Cloud Console refuses: Branding saves cleanly,
+  but Audience still reports "Your app's OAuth configuration is incomplete"
+  and **Publish app** stays grayed out. Ruled out on 2026-09-08 as client-side
+  (reproduced on two browsers on two machines). Leading suspect is a
+  half-migrated brand record from Google's "OAuth consent screen" to "Google
+  Auth Platform" migration, since the project was created 2026-01-02, mid-window.
+  **Cost of not fixing:** the app stays in Testing, where refresh tokens expire
+  after 7 days, so every upload session needs a browser re-auth. Annoying, not
+  fatal. Full detail and the re-auth recipe: `aidoc/summary:youtube-upload.md`,
+  2026-09-08 section. _(added 2026-09-08 during the OAuth client-deletion scare)_
+
+- **2027-01-08**: Exercise the `youtube-uploader-483105` OAuth client to reset
+  Google's inactivity clock, unless a real upload has happened since. Google
+  auto-deletes OAuth clients idle 5+ months (30-day restore window after that).
+  This bit on 2026-08-05 and again nearly cost the client on 2026-09-04.
+  Cheapest reset is a refresh-token exchange against the cached token: HTTP 200
+  is all it takes, no upload needed, recipe in
+  `aidoc/summary:youtube-upload.md`. **RECURRING, re-arm on completion:** move
+  to Done and re-add dated +4 months. _(added 2026-09-08 during the OAuth
+  client-deletion scare)_
+
 - **2026-10-01**: **Revisit Haven's 32 GiB `/swapfile` sizing against real data.**
   systemd only hibernates when `Active(anon)` fits in free swap. At 40 minutes'
   uptime that was ~5.1 GiB, but Haven routinely runs 30+ day uptimes and the
@@ -332,20 +354,6 @@ skill scans this file on load and surfaces due/pending items.
   of the known leakers or chasing the leak upstream. _(added 2026-08-05 during the
   Haven Vivaldi-slowness investigation; reset and reframed 2026-08-16 after the
   power-outage reboot)_
-
-- **anytime**: Fix the unanchored prefix match in archer-boot's `contains`
-  (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` means
-  `contains ~/workproj/CE ~/workproj/CE-mounted` returns **true**, and
-  `CE-mounted` is a real (if empty) sibling; `archer-boot` vs `archer-boot-host`
-  vs `archer-boot-mounted` is the same shape. `discover-project` in `launch` uses
-  `contains`, so this is a latent project misattribution, not just cosmetic.
-  **Do NOT just anchor it to `"$dir"/*`**: that trades one bug for another,
-  because with `dir=/` the anchored form stops matching anything (`/` is the one
-  canonical path that legitimately ends in a slash, so you get `//*`). Verified
-  both behaviors. Correct fix strips a trailing slash from `$dir` before
-  appending one, or special-cases `/`. User said they'd hand this to a separate
-  agent. Background: `summary:dataprinter-rc-version-split.md`. _(added
-  2026-08-05 during the Data::Printer rc-file version-split work)_
 
 - **anytime**: Remove the now-dangling `~/.dataprinter` symlink on the hosts
   other than Avalir: **Haven**, the **Vagrant dev sandbox**, and the work hosts
@@ -949,6 +957,24 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-14~~: **Fixed the unanchored prefix match in archer-boot's
+  `contains`** (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` matched
+  on a bare prefix, so `contains ~/workproj/CE ~/workproj/CE-mounted` was true
+  and `discover-project` could misattribute a project. Now
+  `[[ $path == "${dir%/}"/* || $path == "$dir" ]]`: the `%/` strips the trailing
+  slash that only `/` canonically carries (re-verified before fixing that the
+  naive `"$dir"/*` anchor makes `dir=/` match nothing), and the second clause
+  keeps a dir containing itself, as `Path::Class::Dir` does. What let this
+  survive was the test coverage: all three `contains` cases in `t/env.t`
+  asserted "works" and none asserted a failure, which is exactly the axis the
+  bug lived on. So the new cases (sibling dir, the dir itself, `dir=/`) went in
+  first, and the sibling one was confirmed failing before the fix landed. Full
+  `prove t/` passes (2121 tests). The live caller was regression-checked
+  directly: `bin/register-project` emits `if contains '$root' "$1"` into every
+  generated `discover-me`, and with that exact shape `CE` and `CE/lib` still
+  resolve while `CE-mounted` no longer does.
+  _(added 2026-08-05, completed 2026-09-14)_
 
 - ~~2026-09-01~~: **Double-sleep fix confirmed held, in a real field test.** AC
   cord came loose 2026-09-09; battery ran down to the critical threshold, and
