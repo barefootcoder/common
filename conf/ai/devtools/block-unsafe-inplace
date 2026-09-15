@@ -1,0 +1,259 @@
+#! /usr/bin/env perl
+#
+# block-unsafe-inplace: Claude Code PreToolUse hook for Bash.
+#
+# Rejects any command that edits a file in place with no backup suffix: `perl
+# -i` or `sed -i` with nothing attached.  Both truncate the target the moment
+# they open it, so a bug in the one-liner leaves an empty file and no original.
+# The rule lives in the "Command Safety Convention" section of the global
+# CLAUDE.md.
+#
+# The hard part is telling a real option to `perl`/`sed` from something that
+# merely looks like one.  Two things do that work:
+#
+#   1.  The command is TOKENIZED (`Text::ParseWords::shellwords`), never
+#       scanned as a string.  Shell quoting collapses a quoted script into a
+#       single token, so the `-i` in `perl -pe 's/-i//' f` can never be read as
+#       an option.
+#
+#   2.  Any token naming perl or sed opens an option region, wherever it sits:
+#       that covers `sudo perl -i`, `xargs perl -i` and `find ... -exec perl
+#       -i`.  A bare word `perl` in some other role costs nothing, because a
+#       block also requires a real unsafe `-i` to follow it.
+#
+# Heredoc bodies are removed before tokenizing: this repo's own docs quote
+# commands, and a quoted command is text, not an instruction.
+#
+# Known holes, all fail-open: a command assembled at runtime from a variable,
+# and `sh -c '...'` nested past the recursion's depth guard.
+#
+# Hook protocol:
+#   stdin:  JSON { tool_name, tool_input: { command } }
+#   exit 0: allow (also the fail-open path for anything unparseable: a safety
+#           hook must never be why a command is lost)
+#   exit 2: block; the message on stderr is fed back to the agent to retry
+
+use 5.14.0;
+use warnings;
+
+use JSON::PP ();
+use Text::ParseWords ();
+
+# Fail open on any trouble reading or parsing the payload.
+binmode STDIN;
+my $raw = do { local $/; <STDIN> };
+exit 0 unless defined $raw && length $raw;
+
+my $data = eval { JSON::PP->new->utf8->decode($raw) };
+exit 0 unless $data && ref $data eq 'HASH';
+exit 0 unless ( $data->{tool_name} // '' ) eq 'Bash';
+
+my $input = $data->{tool_input} // {};
+exit 0 unless ref $input eq 'HASH';
+
+my $command = $input->{command};
+exit 0 unless defined $command && length $command;
+
+binmode STDERR, ':encoding(UTF-8)';
+
+my @offenses = scan_command($command, 0);
+complain(@offenses) if @offenses;
+exit 0;
+
+
+#####################
+# COMMAND SCANNING  #
+#####################
+
+# Pull a command apart and report every unsafe in-place edit in it.  Returns a
+# list of human-readable offenses, empty when the command is fine.
+sub scan_command
+{
+    my ($text, $depth) = @_;
+    return () if $depth > 3;                    # runaway guard for the recursion below
+
+    my ($stripped, @shell_bodies) = strip_heredocs($text);
+
+    # shellwords gives back nothing on unbalanced quotes, which is our cue to
+    # stop rather than guess.
+    my @tokens = eval { Text::ParseWords::shellwords($stripped) };
+    @tokens = grep { defined } @tokens;
+
+    my @offenses = scan_tokens(\@tokens, $depth);
+    push @offenses, scan_command($_, $depth + 1) for @shell_bodies;
+    return @offenses;
+}
+
+sub scan_tokens
+{
+    my ($tokens, $depth) = @_;
+
+    my @offenses;
+    my $i = 0;
+    while ( $i < @$tokens )
+    {
+        ( my $name = $tokens->[$i] ) =~ s{.*/}{};        # /usr/bin/perl, ./sed, ...
+
+        my $flavor = $name =~ /^perl[\d.]*$/ ? 'perl'
+                   : $name =~ /^g?sed$/      ? 'sed'
+                   :                           undef;
+        if ($flavor)
+        {
+            my ($bad, $next) = parse_options($tokens, $i + 1, $flavor);
+            push @offenses, "$name $bad" if defined $bad;
+            $i = $next;
+            next;
+        }
+
+        # One level into `sh -c '...'`, `bash -lc '...'`, and friends.
+        if ( $name =~ /^(?:ba|da|k|z)?sh$/ )
+        {
+            for my $k ( $i + 1 .. $#$tokens )
+            {
+                last if $tokens->[$k] !~ /^-/;
+                next unless $tokens->[$k] =~ /^-\w*c$/;
+                push @offenses, scan_command($tokens->[$k + 1], $depth + 1)
+                        if $k < $#$tokens;
+                last;
+            }
+        }
+
+        ++$i;
+    }
+    return @offenses;
+}
+
+
+####################
+# OPTION GRAMMAR   #
+####################
+
+# Walk the option region that starts at $start and decide whether it turns on
+# in-place editing with no backup suffix.  Returns (offending_token, index of
+# the first token past the region).
+#
+# Switches that swallow an argument are honored only to keep the NEXT token
+# from being misread as options.
+sub parse_options
+{
+    my ($tokens, $start, $flavor) = @_;
+
+    # Chars whose argument is the rest of the token, or the token after it.
+    my $takes_arg = $flavor eq 'perl' ? qr/[eEImMF]/ : qr/[ef]/;
+
+    my $j = $start;
+    while ( $j < @$tokens )
+    {
+        my $tok = $tokens->[$j];
+        last unless $tok =~ /^-./;                       # a non-option ends the region
+        last if $tok eq '--';
+
+        # sed spells it long as well.  `--in-place` alone is the unsafe form;
+        # `--in-place=.bak` carries its suffix.
+        if ( $tok eq '--in-place' )
+        {
+            return ($tok, $j + 1);
+        }
+        elsif ( $tok =~ /^--/ )
+        {
+            ++$j;
+            next;
+        }
+
+        my $chars = substr($tok, 1);
+        for my $k ( 0 .. length($chars) - 1 )
+        {
+            my $c    = substr($chars, $k, 1);
+            my $rest = substr($chars, $k + 1);
+
+            if ( $c eq 'i' )
+            {
+                # Whatever follows the `i` in this token IS the suffix, so an
+                # empty remainder is exactly the case we are here to catch.
+                return ($tok, $j + 1) if $rest eq '';
+                last;
+            }
+            if ( $c =~ $takes_arg )
+            {
+                ++$j if $rest eq '';
+                last;
+            }
+        }
+        ++$j;
+    }
+    return (undef, $j);
+}
+
+
+#####################
+# HEREDOCS          #
+#####################
+
+# Lift heredoc bodies out of the command text.  Returns the text without them,
+# followed by just those bodies that are piped into a shell and so are really
+# commands themselves.
+sub strip_heredocs
+{
+    my ($text) = @_;
+
+    my @lines = split /\n/, $text, -1;
+    my (@kept, @shell_bodies);
+
+    my $i = 0;
+    while ( $i <= $#lines )
+    {
+        my $line = $lines[$i++];
+        push @kept, $line;
+
+        my @delims;
+        push @delims, $2 while $line =~ /<<-?\s*(['"]?)([A-Za-z_]\w*)\1/g;
+        next unless @delims;
+
+        # `ssh host bash -s <<EOF` and `bash <<EOF` feed a script; `cat >f
+        # <<EOF` feeds data.  Only the former is worth scanning.
+        my $is_script = $line =~ /(?:^|\s)(?:ba|da|k|z)?sh\b/;
+
+        for my $delim (@delims)
+        {
+            my @body;
+            while ( $i <= $#lines and $lines[$i] !~ /^\s*\Q$delim\E\s*$/ )
+            {
+                push @body, $lines[$i++];
+            }
+            ++$i;                                        # step over the terminator
+            push @shell_bodies, join("\n", @body) if $is_script;
+        }
+    }
+
+    return (join("\n", @kept), @shell_bodies);
+}
+
+
+#####################
+# REPORTING         #
+#####################
+
+sub complain
+{
+    my (@offenses) = @_;
+
+    my %seen;
+    my $shown = join "\n", map { "  $_" } grep { !$seen{$_}++ } @offenses;
+
+    print STDERR <<"MSG";
+Blocked: this command edits a file in place with no backup suffix:
+
+$shown
+
+`perl -i` and `sed -i` truncate the target the moment they open it, before your
+code runs.  Git only helps back to the last commit, so uncommitted work is gone.
+
+Add the suffix and retry:
+  perl -i.bak -pe '...' FILE
+  sed  -i.bak 's/x/y/' FILE
+then check the result and `rm` the .bak.  The suffix attaches directly to the
+`-i`, including when the switches are bundled: `-pi.bak`, not `-pi .bak`.
+MSG
+
+    exit 2;
+}

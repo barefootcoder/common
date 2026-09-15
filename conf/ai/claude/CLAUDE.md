@@ -99,6 +99,16 @@ Examples:
 
 Common dry-run flags to put first: `--noaction`, `--dry-run`, `-n`, `--noop`, `--check`
 
+### Never edit in place without a backup suffix
+`perl -i` and `sed -i` truncate the target the moment they open it, before your
+code has run, so any bug in the one-liner (or in the shell quoting around it)
+leaves an empty file and no original.  Git only helps back to the last commit.
+
+**Always supply the suffix**: `perl -i.bak -pe ...`, `sed -i.bak ...`, then `rm`
+the `.bak` once you have checked the result.  This is not conditional on how
+simple the edit looks: the failure mode is being wrong about a one-liner you
+were sure of.
+
 ## Git Commands
 - **Never use `git -C`** to point at the current working directory: just
   run `git` directly.  The `-C` flag causes every command to require a

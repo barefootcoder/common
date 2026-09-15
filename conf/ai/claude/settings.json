@@ -312,6 +312,15 @@
             "command": "~/common/conf/ai/devtools/block-spaced-emdash"
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/block-unsafe-inplace"
+          }
+        ]
       }
     ],
     "PostToolUse": [
