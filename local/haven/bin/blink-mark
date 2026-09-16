@@ -1,0 +1,33 @@
+#! /bin/bash
+#
+# blink-mark (Haven): timestamp a screen-blink event to a log.
+#
+# Bound to a Meta+backtick pair (blink / full blank): backtick is findable by
+# touch, which matters because it gets pressed while the screen is unreadable.
+#
+# Correlate against the eDP state logger: if a run of marks brackets a stretch
+# where the kernel logged no connector/DPMS/backlight change, the fault is below
+# anything the driver can see.
+#
+# bash, not perl: MATE keybindings do not inherit the interactive environment,
+# and launch-perl's failure mode here is silent.
+#
+# paplay, NOT canberra: this box has org.mate.sound event-sounds=false, which
+# makes canberra-gtk-play refuse with "Sound disabled".
+
+ME=${0##*/}
+: ${BLINK_LOG:=$HOME/local/log/blink-marks.log}
+: ${BLINK_SOUND:=/usr/share/sounds/freedesktop/stereo/message.oga}
+
+kind=${1:-blink}
+
+# the mark is the job; do it first and let nothing else endanger it
+printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S.%3N)" "$kind" >> "$BLINK_LOG" \
+    || { echo "$ME: cannot write $BLINK_LOG" >&2; exit 1; }
+
+# a failed ack is logged: silence is indistinguishable from a dead keybinding
+(
+    paplay "$BLINK_SOUND" 2>/dev/null \
+        || printf '%s ACK-FAILED (mark above is still good)\n' \
+                  "$(date +%Y-%m-%dT%H:%M:%S.%3N)" >> "$BLINK_LOG"
+) &

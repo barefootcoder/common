@@ -11,3 +11,14 @@ ME=${0##*/}
 # do not coordinate, so any other value here sleeps the machine twice.  Do NOT
 # "fix" that by matching UPower's action.
 dconf write /org/mate/power-manager/action-critical-battery "'nothing'"
+
+# Screen-blink event markers (see aidoc summary:haven-screen-blink-intermittent.md).
+# Backtick is chosen because it is findable by touch: these get pressed precisely
+# when the screen is unreadable, which is what made the symptom so hard to
+# correlate against logs in the first place.
+dconf write /org/mate/desktop/keybindings/custom26/action "'/home/buddy/local/bin/blink-mark'"
+dconf write /org/mate/desktop/keybindings/custom26/binding "'<Mod4>grave'"
+dconf write /org/mate/desktop/keybindings/custom26/name "'Mark Screen Blink'"
+dconf write /org/mate/desktop/keybindings/custom27/action "'/home/buddy/local/bin/blink-mark blank'"
+dconf write /org/mate/desktop/keybindings/custom27/binding "'<Mod4>1'"
+dconf write /org/mate/desktop/keybindings/custom27/name "'Mark Screen Blank'"

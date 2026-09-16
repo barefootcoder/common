@@ -61,29 +61,43 @@ skill scans this file on load and surfaces due/pending items.
   library tier much easier to judge. _(added 2026-09-09 while doing the vim CVE
   upgrade; curated batch completed the same day)_
 
-- **anytime (when it recurs)**: **Haven's intermittent screen blinking.** Brief
-  sub-second loss of the whole image, in clusters of 2 – 5, roughly 15 – 30 s
-  apart, uncorrelated with typing. Ran 2026-09-08 for about 35 minutes, stopped
-  on its own, and has not been seen since.
-  **Do not re-derive the software side.** That session ruled out every software
-  cause it could reach, and recorded the re-check command for each plus two
-  traps that will otherwise waste your time, in
-  `summary:haven-screen-blink-intermittent.md`. Read it first.
-  **The leading hypothesis is the physical display path** (an eDP cable gone
-  marginal at the lid hinge, the panel driver board, or the panel power rail),
-  untested because it needs someone at the machine. **Run that doc's playbook in
-  order, least-perturbing first, because several tests can themselves end the
-  episode:** lid flex, then an external monitor on `HDMI-1`, then a bare VT, and
-  LAST the display power-cycle (`xset dpms force off`, wake, watch 2 – 3 min).
-  That last one tests why the 2026-09-08 episode stopped: the user's own theory
-  that the ordinary idle blank cleared it, which the timeline supports over the
-  observer-effect theory floated during the session.
-  Two things deliberately deferred: **FBC** is enabled and is a genuine suspect
-  but has no runtime toggle, so testing it costs a kernel cmdline change plus a
-  reboot into a LUKS prompt: do the cheap physical tests first. And a **brief
-  DPMS blank is untested rather than cleared**, since the logger only started
-  after the symptom had stopped. _(added 2026-09-08 during the screen-blink
-  investigation)_
+- **anytime (ONGOING, recurring)**: **Haven's intermittent screen blinking, now
+  escalating to full blanks.** Started 2026-09-08, recurring through
+  2026-09-14/15. Sub-second loss of the whole image in clusters of 2 – 5, roughly
+  15 – 30 s apart, now sometimes a persistent blank instead.
+  **The software stack is eliminated, and neither finding that did it came from
+  logging.** (1) On the first episode the user hit `Ctrl+Alt+F4`: the VT switch
+  happened and **the blank persisted across it**, which is a full kernel modeset,
+  ruling out X, MATE, the compositor and NoMachine outright. (2) **Moving the lid
+  recovered a blank**, which no graphics-stack fault explains, and which is also
+  what excludes FBC. Lesson for the next agent: ask what has already been tried
+  before building instrumentation, because two sessions of logging re-derived a
+  weaker version of a result that was available on day one.
+  **Do not overstate the logging.** A 20 Hz logger found eDP `status`, `dpms`,
+  backlight and display-pipe state all unchanged and `dmesg` silent, **but no
+  capture is confirmed to overlap an actual blink**, since reporting one means
+  typing. An earlier session claimed "75 seconds of active blinking caught
+  nothing" and had to retract it. Power source is ruled out separately: one full
+  episode on battery, one on AC.
+  **Everything that remains is physical** and needs someone at the machine:
+  (1) a flashlight at a sharp angle during a full blank, splitting
+  backlight-power failure (faint image still visible) from signal loss (nothing
+  there); (2) an external monitor on the free `HDMI-1`, where an internal blank
+  with the external clean confirms the fault is downstream of the GPU.
+  **Fold an eDP inspection into the overdue battery + repaste job** rather than
+  opening the machine twice. Either the hinge-side cable run or the connector
+  where the cable meets the mainboard; the board end fits the evidence better,
+  since typing and pushing in the AC jack both flex the chassis while direct
+  hinge pressure did little.
+  **Event marker, for correlating the next episode:** **Meta+backtick** marks a
+  blink, **Meta+1** a full blank, both timestamping to
+  `~/local/log/blink-marks.log` via `local/haven/bin/blink-mark`. Trap:
+  `mate-settings-daemon` picks up no keybinding change without
+  `mate-settings-daemon --replace`.
+  Retired, do not repeat: display power-cycling, since `blank` and `Ctrl+Alt+L`
+  both failed to stop an episode. Detail in
+  `summary:haven-screen-blink-intermittent.md`.
+  _(added 2026-09-08; rewritten 2026-09-15 after the recurrence)_
 
 - **anytime**: Open a Google support ticket to get `youtube-uploader-483105`
   published to Production. The Cloud Console refuses: Branding saves cleanly,

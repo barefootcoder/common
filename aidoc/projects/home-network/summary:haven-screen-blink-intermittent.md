@@ -1,11 +1,18 @@
-# Haven: intermittent screen blinking (2026-09-08)
+# Haven: intermittent screen blinking (2026-09-08, recurring)
 
-**Status: UNRESOLVED, parked at the user's request.** The symptom stopped on
-its own after roughly 20 minutes. Every software-side cause that could be
-measured was ruled out; the physical display path was never tested, because
-that needs someone at the machine.
+**Status: CAUSE NOT PROVEN, but the software stack is eliminated.** The symptom
+recurred repeatedly through 2026-09-14/15 and escalated from sub-second blinks to
+full blanks. Two observations carry the case, and **neither came from logging**:
+the blank **survived a VT switch** (a full kernel modeset, bypassing X, MATE, the
+compositor and NoMachine), and **moving the lid recovered a blank**, which nothing
+in the graphics stack can explain.
 
-**If this recurs, skip straight to "Recurrence playbook" below.**
+**What remains is physical**: the path from the board's eDP output, through the
+cable and connector, to the panel. The two tests that would localize it need
+someone at the machine; they are under "What would actually settle the remaining
+question". An event marker was built on 2026-09-15 for correlating future
+episodes, but treat it as a refinement -- the VT test already did the heavy
+lifting, a week earlier, for free.
 
 ## Symptom as reported
 
@@ -25,6 +32,75 @@ the 10 Hz brightness logger and the `dmesg -w` watcher caught **nothing**.
 The 13:54:10 unplug to battery is the one system change that preceded onset. On
 that transition the AC udev rule's `powertop --auto-tune` and `powerprofilesctl
 set power-saver` both exited 1.
+
+## 2026-09-14/15: recurrence, escalation, and the decisive negative
+
+The symptom returned repeatedly over the following week, with three changes:
+
+- **Blinks now sometimes become full blanks** that persist instead of clearing
+  themselves in a fraction of a second.
+- **Typing sometimes restarts it** after it had seemingly stopped, and sometimes
+  brings a blank back.
+- **Moving the lid slightly recovered the display from a blank once.** Pressing
+  the hinges directly did little.
+
+A 20 Hz logger watched the kernel's own view of the panel: eDP connector `status`
+never left `connected`, `enabled` never changed, `dpms` never left `On` outside
+ordinary idle blanks, the backlight `brightness` value moved only for ordinary
+idle-dim and power-source changes, and `dmesg` stayed silent. Sampled 20 s apart,
+`i915_display_info` showed the pipe at `enable=yes, active=yes`, mode
+`1920x1080@60`, unchanged.
+
+**Read that with care, because the obvious stronger claim is NOT established.**
+None of those samples is confirmed to overlap an actual blink. Reporting a blink
+means typing, which is exactly what the symptom makes hard, so by the time "it is
+blinking now" arrives the episode may already have ended; on 2026-09-15 the
+logger had also expired on a 12 h deadline and missed 10:31 to 14:29 entirely.
+An earlier session in this investigation asserted "75 seconds of active blinking
+caught nothing" and had to retract it: the window was measured after the report,
+not during the symptom.
+
+The one interval CONFIRMED to overlap a real blink is 2026-09-08 at ~14:28, when
+the brightness logger and the `dmesg` watcher were both live. They caught nothing
+-- but they covered only backlight PWM and the kernel log, not connector state,
+DPMS, or pipe state.
+
+So the defensible claim is narrower than it looks: **backlight PWM and the kernel
+log are confirmed clean during a real blink; connector, DPMS and pipe state are
+clean across roughly 12 h of monitoring that probably, but not provably, included
+blinks.** Closing that gap needs a way to mark an event without looking at the
+screen, since the screen is the thing that is failing.
+
+**Power source is ruled out.** The 2026-09-08 episode ran start to finish on
+battery; the 2026-09-14 evening episode ran start to finish on AC. A ~1.1 s
+unplug/replug during the 03:56 episode (visible in `viv-mon.log` as 8.32 V to
+7.68 V and back) is far too short to count as a test, since blink sets are
+15 – 30 s apart.
+
+## The VT test: the strongest elimination, and it predates all the logging
+
+On the very first blinkstorm (2026-09-08), before anything was instrumented, the
+user pressed `Ctrl+Alt+F4` and `Ctrl+Alt+F5` to reach text consoles. **The VT
+switches demonstrably happened** -- confirmed by returning to those consoles later
+once the screen was readable -- **and the blank persisted across them.**
+
+That eliminates, in a single observation and without any of the correlation
+problems the logging suffered:
+
+- **X**, which does not draw a text console at all
+- **the compositor**, which is not even running here
+  (`compositing-manager = false`)
+- **MATE and the rest of userspace**
+- **NoMachine**, reinforced separately: blinkstorms normally happen on Haven with
+  no NoMachine session involved, and `nxkill` did not help the one episode where
+  a session was up
+
+And most usefully, **a VT switch is a full kernel modeset**: the display pipe is
+reprogrammed and the panel re-driven from scratch. The fault survived that.
+
+Treat this as the headline software-side result. **It was available from day one,
+and two sessions of logging went on to re-derive a weaker version of it.** Ask
+what has already been tried before building instrumentation.
 
 ## Ruled out, with evidence
 
@@ -66,67 +142,86 @@ not by itself evidence against underruns.
   across the transition. The correlation is unexplained rather than
   mechanistic.
 
-## Still open
+## What the software side has and has not shown
 
-- **The physical display path: the leading hypothesis, and entirely untested.**
-  A marginal eDP cable through the lid hinge, a failing panel driver board, or a
-  panel power-rail glitch would all produce exactly this symptom while leaving
-  no software trace anywhere, which is what was observed. Consistent with, but
-  not proof of, the hardware-degradation trajectory this project already tracks
-  for Haven.
-- **A brief DPMS blank: untested, NOT cleared.** The DPMS logger only started
-  at 14:31:25, by which point the blinking had most likely already stopped, so
-  it never overlapped a real blink. A DPMS blank would *not* move the backlight
-  `brightness` value, so the brightness logger could never have seen one.
-- **FBC (framebuffer compression).** Enabled and actively compressing
-  (`i915_fbc_status`: `FBC enabled` / `Compressing: yes`). A known source of
-  intermittent visual artifacts on Intel panels. **Expensive to test:**
-  `/sys/module/i915/parameters/enable_fbc` is mode `-r--------` at `-1`, so
-  there is no runtime toggle. Testing needs `i915.enable_fbc=0` on the kernel
-  cmdline plus a reboot, and per the README Haven does not reboot and a cold
-  boot stops at a LUKS passphrase prompt that needs a human. Do not reach for
-  this before the cheap physical tests below.
+- **DPMS blanking: clean across ~12 h, but not across a confirmed blink.**
+  Watched at 20 Hz; `dpms` stayed `On` apart from ordinary idle blanks. Treat as
+  likely-cleared, not proven, until an event marker lines a blink up with it.
+- **FBC (framebuffer compression): excluded.** It survived every earlier test
+  because a GPU-side compression glitch would move none of the values being
+  logged. What excludes it is physical: **moving the lid recovered the display
+  from a blank.** No GPU feature is fixable by flexing a hinge. That also spares
+  the expensive test FBC would otherwise need (`i915.enable_fbc=0` on the kernel
+  cmdline plus a reboot into a LUKS prompt that needs a human).
+- **Display power-cycling does not clear it.** Both `blank`
+  (`xset dpms force off`) and `Ctrl+Alt+L` were tried at onset on 2026-09-14 and
+  neither stopped an episode.
+- **The physical display path is what is left**, and it is the one thing no
+  amount of logging can reach.
 
 ## Recurrence playbook
 
-**Run these in order, least perturbing first.** A modeset or a power-cycle may
-itself end the episode, so do not burn the episode on the last test first.
+**The two most valuable tests are physical.** Do not re-run the broad software
+sweep, which has now come back clean many times over.
 
-1. **Lid flex: completely passive, so do it first.** Vary the lid angle a few
-   degrees and press gently near each hinge corner. Blink rate tracking lid
-   position is the classic cable-at-the-hinge signature, and nothing about the
-   test can itself clear the fault.
-2. **External monitor on the free `HDMI-1`: the most diagnostic single test.**
-   Internal blinking with the external clean localizes the fault downstream of
-   the GPU (panel or cable); both blinking in lockstep implicates the GPU side
-   and is when FBC becomes worth a reboot. Note this does trigger a modeset.
-3. **Bare text console:** `Ctrl+Alt+F2`, watch a minute or two, `Ctrl+Alt+F7` to
-   return. Blinking on a bare VT excludes X, MATE and the whole userspace
-   graphics stack in one shot. Also a modeset.
-4. **The display power-cycle test, LAST:** see "The test that would settle it"
-   for what it tests and how to run it.
-5. **Re-run the cheap software sweep** only to confirm nothing has changed since
-   2026-09-08: whole-boot `journalctl -k -b 0 | grep -iE 'i915|underrun|edp'`,
-   `i915_edp_psr_status`, `i915_fbc_status`, `i915_dmc_info` (compare the DC5
-   count against the 58-in-8-days baseline above), and the brightness logger.
+**Marking events blind (built 2026-09-15).** The screen is unreadable exactly
+when you need to report it, which is what left every earlier capture merely
+suggestive. `local/haven/bin/blink-mark` timestamps to
+`~/local/log/blink-marks.log`; two keybindings drive it, registered in
+`local/haven/dconf-load-custom-overrides` as custom26/27: **Meta+backtick** marks
+a blink, **Meta+1** marks a full blank. Press as often as you can manage.
+Under-marking only narrows the window, it cannot produce a wrong conclusion. A
+short sound acks each press, since the screen cannot, and a failed sound logs
+`ACK-FAILED` rather than going silent. Correlate the marks against the eDP state
+logger.
 
-## What cleared it
+**Trap: `mate-settings-daemon` picks up NO keybinding change without a restart.**
+Not new slots, not edits to existing ones. Writing dconf alone does nothing and
+looks exactly like a broken script. `mate-settings-daemon --replace` is the fix
+and is safe: unlike restarting Marco it leaves windows, taskbar order and the WM
+alone, and the keycode-91 colon mapping survived two restarts (with `keymap-mon`
+running as the backstop). Also note `<Shift><Mod4>grave` can never match, because
+keycode 49 is `grave asciitilde` and Shift yields `asciitilde`.
 
-Unknown: nothing was observed between the last confirmed blink and the wake.
-**The observer-effect theory is weakly disconfirmed:** all three loggers were
-killed at about 14:58 and the blinking did **not** return. That leaves the DPMS
-off/on cycle (14:38:48 – 14:50:56) and spontaneous remission, which one episode
-cannot separate.
+1. **Flashlight during a full blank, at a sharp angle.** Backlight-dead versus
+   signal-dead: see "What would actually settle the remaining question".
+2. **External monitor on the free `HDMI-1`.** Internal blank with the external
+   clean confirms the fault is downstream of the GPU.
 
-### The test that would settle it
+Two earlier playbook entries are retired, recorded so nobody re-runs them:
 
-At the next onset, run `blank` (the `rc/tcshrc` alias for `xset dpms force off`)
-and wake with a keypress. Not the screen lock: that bundles lock, screensaver
-and a delayed DPMS-off, and puts a password prompt in the way. Then watch at
-least two or three minutes, since sets ran 15 – 30 s apart.
+- **Lid flex** was run. Pressing the hinges directly did little, though moving
+  the lid did recover one blank. Useful once, unlikely to add more.
+- **The display power-cycle** (`blank`, `Ctrl+Alt+L`) was run and **failed to
+  stop an episode**, which is what retired the idle-blank theory.
 
-Record four timestamps: the last blink before the blank, the blank, the wake,
-and either the first blink after the wake or the length of the clean window.
+## What cleared the 2026-09-08 episode
+
+Nothing did: it remitted on its own. That was the third and least interesting of
+the three candidates considered at the time, and the other two are now dead. The
+observer-effect theory (a polling loop suppressing it) died when the loggers were
+killed and the symptom stayed away. The display-blank theory died on 2026-09-14,
+when `blank` and `Ctrl+Alt+L` both failed to stop an active episode.
+
+### What would actually settle the remaining question
+
+Two tests, and no amount of logging substitutes for either:
+
+1. **Flashlight at a sharp angle, during a full blank.** A faint visible image
+   means the backlight power path died while the LCD still has signal; a wholly
+   black screen means signal loss. Different faults, different repairs, and
+   software cannot tell them apart: the backlight `brightness` value is just a
+   register, so it reads normally either way.
+2. **External monitor on the free `HDMI-1`.** Internal blank with the external
+   clean confirms the fault is downstream of the GPU, and doubles as a
+   workaround if the panel is failing.
+
+Then, since **Haven is already overdue to be opened** for the battery
+replacement and CPU/GPU repaste tracked in `TODO.md`, fold an inspection of the
+eDP path into that job. The fault may be at either end: the hinge-side cable run,
+or the connector where the cable meets the mainboard. The board end fits the
+observed asymmetry better, since typing and pushing in the AC jack both flex the
+chassis and board while direct hinge pressure did little.
 
 ## Incidental findings (unrelated to the blinking)
 
