@@ -14,6 +14,9 @@ class myperl::Gmail
 	has refresh_token	=>	( ro, isa => Str, predicate => 'has_refresh_token' );
 	has ua				=>	( ro, lazy, builder => '_build_ua', predicate => 'has_ua' );
 
+	has _cached_token		=>	( rw, isa => Str, predicate => '_has_cached_token' );
+	has _token_expires_at	=>	( rw, isa => Int, default => 0 );
+
 	method _build_ua
 	{
 		use LWP::UserAgent ();
@@ -72,14 +75,24 @@ class myperl::Gmail
 
 	# Exchange the stored refresh token for a fresh, short-lived access token.
 	# This is the unattended runtime path -- no browser, no user.
+	# Tokens last the better part of an hour, so one process mints at most one.
 	method access_token
 	{
-		return $self->_token_request({
+		return $self->_cached_token
+				if $self->_has_cached_token and time < $self->_token_expires_at;
+
+		my $tokens = $self->_token_request({
 			grant_type		=>	'refresh_token',
 			refresh_token	=>	$self->refresh_token,
 			client_id		=>	$self->client_id,
 			client_secret	=>	$self->client_secret,
-		})->{access_token};
+		});
+
+		# A minute of slack: never hand out a token that dies mid-request.
+		$self->_cached_token( $tokens->{access_token} );
+		$self->_token_expires_at( time + ($tokens->{expires_in} // 0) - 60 );
+
+		return $tokens->{access_token};
 	}
 
 
@@ -114,10 +127,23 @@ class myperl::Gmail
 
 	# Search messages by Gmail query syntax (from:, newer_than:, subject:, ...).
 	# Returns the lightweight message stubs ({ id, threadId }); fetch bodies with get().
+	# Pages to exhaustion: maxResults DEFAULTS to 100 and the overflow is dropped
+	# silently.  Newest-first, so the loss lands on the oldest mail in the window.
 	method search ($query)
 	{
-		my $data = $self->_api_get('messages', q => $query);
-		return @{ $data->{messages} || [] };
+		my @stubs;
+		my $page_token;
+		do
+		{
+			my %params = ( q => $query, maxResults => 500 );
+			$params{pageToken} = $page_token if defined $page_token;
+
+			my $data = $self->_api_get('messages', %params);
+			push @stubs, @{ $data->{messages} || [] };
+			$page_token = $data->{nextPageToken};
+		} while (defined $page_token);
+
+		return @stubs;
 	}
 
 

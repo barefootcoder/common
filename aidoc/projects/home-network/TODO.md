@@ -5,6 +5,69 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: **Eero cloud API: blocked at auth. Do not hammer the endpoint.**
+  `eero-check` (this directory) is written and working; only auth is unresolved.
+  `POST /2.2/login` takes an email or a phone. The account email returns
+  `401 error.login.unknown` (the account is managed through **Amazon SSO**, and
+  the app's Account settings offers no way to add a native login), but the
+  account **phone number returns 200 with a `user_token`**, so eero does hold a
+  native phone identity. **Yet no verification code ever arrived** on the
+  handset, and eero's reply carries no delivery channel and no confirmation, so
+  the API cannot tell you whether one was sent.
+  Untried: the user's OWN number (only Christy's was used, twice, 2026-09-15),
+  whether the code arrives as an eero app push rather than SMS, and the app's
+  top-right "..." menu. Retrying is folded into the security sweep item above,
+  deliberately, so rate limits have time to reset.
+  **The local path is DONE and needs no credentials**: the Eero (`192.168.4.1`)
+  answers on TCP 1900 identifying as `eeroOS`, and serves DNS on 53; there is no
+  local admin HTTP. UPnP proves the Eero is alive, DNS resolving an external
+  name proves it still has WAN, and together they separate "Eero up, Internet
+  down" from "Eero down". `power-witness` polls both.
+  _(added 2026-09-15)_
+
+- **anytime (HIGH PRIORITY, no deadline)**: **Home network security sweep**,
+  offered by the user on 2026-09-15 and explicitly wanted, just not urgent.
+  The working assumption to TEST, in the user's words, is "we have a strong WAN
+  password, and I don't think anything is getting through the modem, much less
+  the router". Scope it as verifying that assumption rather than confirming it.
+  Known starting points, none of them yet examined as a whole:
+  - **What is actually exposed at the WAN edge**, and whether anything forwards
+    through the fiber modem or the Eero. `firewall port details` in
+    [private/network-details.md](private/network-details.md) records intent;
+    this is about checking reality against it.
+  - **Nakama's NUT credentials**: `/etc/config/ups/upsd.users` carries QNAP's
+    stock default login (see `private/network-details.md`) with `actions = SET` and `instcmds = ALL`, and as
+    of 2026-09-15 the ACL is open to Avalir (see the Internet UPS item). Nothing
+    uses that login (Avalir polls read-only, which needs no credentials), so the
+    cheap fix is to change or disable it rather than defend the default.
+  - **Nakama's exposure generally**: confirmed non-internet-exposed 2026-06-28,
+    and the bi-weekly QNAP advisory cadence is explicitly coupled to that
+    staying true. Re-confirm, since QTS 5.2.7 carries known pre-auth CVEs.
+  - **The stuck QTS firmware update** (its own item below) is a security item
+    as much as a maintenance one.
+  - The **AWS access key** item below is a separate, already-scoped task; do not
+    fold it in, but it is the reason to take key hygiene seriously here.
+  - **The Nokia modem's admin password is the factory default AND identical to
+    its WiFi key, both printed on the case** (full details, including the creds
+    themselves, in [private/network-details.md](private/network-details.md)).
+    This is the device at the WAN edge, so it is the sharpest item on this list.
+    Log in at `https://192.168.1.254` (443 only), confirm the password really is
+    unchanged, and reset it. **Caveat the user raised**: the unit may be **ISP
+    (Flume) supplied**, so changing the password might not be permitted, might
+    be reverted by a remote management channel (TR-069 and the like, which is
+    worth checking for while in there), and might annoy Flume if they ever need
+    to log in. Establish ownership before changing anything. Note that an ISP
+    box left at factory credentials is itself a finding worth raising with them.
+  - **Retry the eero cloud auth from the user's OWN phone number.** Only
+    Christy's was tried (2026-09-15, twice, no code arrived); the user's number
+    is untried and may be a second identity on the account. Deliberately
+    deferred so any rate limiting has time to reset: do NOT retry on the same
+    day as a previous batch. Background in the eero dead-end item above.
+  **Scheduling**: the user hoped to sit down with this "later this week" as of
+  2026-09-15, but asked for it to stay undated. Do not fiddle with any of the
+  above piecemeal: it is deliberately batched into one sitting.
+  _(added 2026-09-15 while opening Internet UPS monitoring to the LAN)_
+
 - **2026-10-22**: Run the recurring **Timeshift space audit** on Haven and
   Avalir: `sudo ~/common/bin/timeshift-hogs --by-dir`, then triage the
   candidates with the user. Procedure, reasoning and standing per-path
@@ -254,8 +317,48 @@ skill scans this file on load and surfaces due/pending items.
   power path**: its PSU, its cord, or the single outlet it occupies (including the
   surge-only-bank possibility above, which would explain both events). Check that
   one outlet and cord specifically, not just the UPS.
+
+  **2026-09-15, do NOT re-raise this false alarm:** Nakama's `uptime` gives a
+  boot of **2026-09-06 00:33:08**, which does *not* match the 2026-09-05 ~16:54
+  boot recorded above, and it is tempting to read that as a third power loss. It
+  is not. QTS logged `[Power] Restarting NAS` followed by `[Power] The system has
+  started` for 2026-09-06, and **no** "was not shutdown properly" for that boot,
+  so it was an orderly restart (plausibly the stuck-firmware-update item
+  elsewhere in this file). The unclean-loss count stands at **two**: 2026-08-26
+  and 2026-09-05.
+
+  **2026-09-15, DONE and it changes the picture: the Internet UPS is now
+  monitored.** The user found the unit's captive USB-A data cable dangling
+  unused behind it and plugged it into Nakama. QTS auto-detected it with zero
+  configuration, starting `usbhid-ups` and `upsd`, and it is now readable from
+  Avalir as `upsc qnapups@nakama`. See [README.md](README.md)'s Power section
+  for the two-UPS table and setup. What the live data settles:
+  - **Model/age**: APC Back-UPS ES **850G2**, manufactured **2022/04/06**, so
+    **~4.5 years old**. `battery.date` reads `2001/09/25`, which is APC's
+    never-programmed placeholder, so the battery is presumed original and the
+    same age. APC's own service life for these is 3-5 years, which keeps
+    **hypothesis 1 (degraded battery) alive and now makes it the leading
+    candidate on age alone.** By contrast the Avalir unit is only ~2 years old.
+  - **Hypothesis 3 (overload) is RULED OUT.** `ups.realpower.nominal` is 450 W
+    and `ups.load` sits at **21%** (~95 W) with all three loads attached. The
+    unit is not remotely near its rating.
+  - **Not obviously flat right now**: `ups.status: OL`, `battery.charge: 100`,
+    `battery.runtime: 1500` (25 min). But a Back-UPS computes runtime from load,
+    not from measured battery health, so a degraded battery can still report a
+    healthy-looking estimate. This does NOT clear hypothesis 1.
+  - **`ups.test.result: No test initiated`**: a self-test has never been run on
+    this unit. That is now the cheapest decisive check on battery health, and
+    thanks to the USB link it can be triggered **in software** (`upscmd`)
+    instead of by crawling behind the TV. **Do not fire it unasked**: it
+    transfers the load to battery, which on a suspect battery reproduces exactly
+    the outage under investigation. Shut Nakama down cleanly first, as above.
+
+  Still open: hypothesis 2 (surge-only outlet bank) and hypothesis 4 (transfer
+  relay/inverter), plus the 2026-09-05 single-NAS event, which points at
+  Nakama's own outlet/cord and which **UPS monitoring will not catch** no matter
+  how well configured.
   _(added 2026-08-27 while investigating the `purple-snapshot` URGENT popup; dated
-  a week out at the user's request; new evidence added 2026-09-05)_
+  a week out at the user's request; new evidence added 2026-09-05, 2026-09-15)_
 
 - **anytime**: Build a durable isolation platform for Avalir's Logitech Z407
   subwoofer, replacing the interim cardboard box (unstable, and it will compress
@@ -471,7 +574,7 @@ skill scans this file on load and surfaces due/pending items.
   partitions in the firmware-update item above -- freeing one does not help the
   other. _(added 2026-06-28 during the QNAP/Nakama email scan)_
 
-- **2026-08-23**: Run the bi-weekly QNAP/Nakama mail review: `qnap-mail-check`
+- **2026-09-29**: Run the bi-weekly QNAP/Nakama mail review: `qnap-mail-check`
   (on Haven, or from any box, since it re-execs to Haven). Triage anything it
   surfaces (security advisories, device Critical/storage/network/power alerts);
   the routine IHM + marketing noise is auto-suppressed. **RECURRING, re-arm on
@@ -485,18 +588,34 @@ skill scans this file on load and surfaces due/pending items.
   non-internet-exposed (confirmed not exposed 2026-06-28); TIGHTEN back toward
   weekly the moment intentional exposure is turned on (the pre-auth QTS CVEs
   start mattering in real time then).
-  **Worth verifying next run:** the 2026-08-09 check saw ZERO QNAP security
-  advisories across a 24-day window, against a stated cadence of one batch every
-  1-2 weeks. Most likely just a quiet stretch, and the pipeline demonstrably
-  worked on 2026-06-28 (it surfaced QSA-26-10/17/35), so this is an observation
-  rather than a finding. But a second consecutive advisory-free run would start
-  to suggest the advisories stopped arriving in this mailbox rather than stopped
-  being published: cross-check <https://www.qnap.com/en/security-advisories>
-  directly if so, since a silently dead feed on a box still running CVE-affected
-  QTS 5.2.7 is the expensive failure mode.
+  **Advisory-drought question, escalated and provisionally answered 2026-09-15.**
+  The 2026-09-15 run was the *second* consecutive advisory-free check (2026-08-09
+  and 2026-09-15, together spanning ~2 months), which was the pre-registered
+  trigger to cross-check publication directly. Two independent checks were run:
+  a targeted Gmail query (`subject:(security advisory)` and `from:qnap.com`,
+  both small enough to dodge the 100-message cap below) found **0** advisories
+  and **12** QNAP emails that are all pure marketing; and a web check found
+  QNAP's most recent advisories to be **QSA-26-16 (~2026-06-22)** and
+  **QSA-26-10 (2026-06-17)**, with nothing published in Aug/Sep 2026. So the
+  mailbox silence appears to track a **real publication lull that began in late
+  June**, not a dead feed. **Directional, not conclusive:** QNAP's advisories
+  page is JS-rendered and would not fetch, so the web half rests on secondary
+  sources. If a THIRD consecutive run comes back empty, escalate again and get
+  eyes on the rendered page (or subscribe a second channel such as the RSS/CVE
+  feed) before assuming the lull is real.
   Better long-term: wire it to a Haven cron that only pings on actionable items
   and retire this recurring item. _(added 2026-06-28 during the QNAP/Nakama email
-  scan; last re-armed 2026-08-09 after the 2026-08-09 run completed)_
+  scan; last re-armed 2026-09-15 after the 2026-09-15 run completed)_
+
+- **anytime (low priority; the user called it "a good idea in general" and was
+  explicit that it does NOT help with the UPS question)**: give Nakama a **local
+  heartbeat**, a cron job appending a timestamp to local disk every ~30s plus a
+  boot-time check reporting the gap. `power-witness` now covers most of this
+  from outside, so the remaining unique value is narrow: the gap is dated by
+  Nakama's OWN clock, and it records even with no network. Must survive reboot,
+  so check how existing Nakama cron entries persist (QTS wipes much of the
+  rootfs on boot).
+  _(added 2026-09-15)_
 
 - **anytime** — Confirm the "Reset Window Manager" panel launcher actually runs
   the new `/usr/local/sbin/fix-wm` rather than the cached old `marco --replace`.
@@ -971,6 +1090,44 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-15~~: **Fixed `myperl::Gmail::search()` silently truncating at 100
+  messages.** It passed no `maxResults` and never followed `nextPageToken`, and
+  the Gmail API defaults `maxResults` to 100, so every query matching more lost
+  the overflow with no error. Gmail returns newest-first, so the loss landed on
+  the OLDEST mail in the window: exactly what an incremental "since last check"
+  tool depends on. Caught because `qnap-mail-check` reported exactly "Found 100
+  message(s)"; the same window now returns **107**. `search()` now pages to
+  exhaustion, and `access_token` is memoized so a paged walk mints one token
+  (that helps in-process callers only, NOT `qnap-mail-check`, which forks a
+  fresh `gmail-personal` per message and so pays a token per fetch anyway).
+  _(completed 2026-09-15)_
+
+- ~~2026-09-15~~: **Built `power-witness` and wired it into Avalir's
+  `termstart`.** Polls five signals every 30s (both UPSes via `upsc`, Eero UPnP
+  on TCP 1900, Eero DNS resolving an external name, the Nokia on TCP 443) and
+  appends to `~/.power-witness.log` only on state CHANGE, plus a heartbeat every
+  ~30 min. Measured **0.16s per poll**, nearly all I/O wait.
+  Why it exists: the Internet UPS is monitored *through Nakama*, so that
+  monitoring dies exactly when the interesting thing happens, and "Nakama went
+  quiet" cannot by itself distinguish "the UPS dropped the load" from "Nakama
+  alone died". The Eero and Nokia are on the same UPS but their own power paths,
+  so they break the tie. Disambiguation table is in the script header.
+  Started by hand as well as wired in, since Avalir effectively never reboots.
+  Guard-restart in `termstart` follows the existing `keymap-mon` pidfile pattern.
+  _(completed 2026-09-15)_
+
+- ~~2026-08-23~~: **Bi-weekly QNAP/Nakama mail review run** (window 2026-08-09 to
+  2026-09-15, 37 days). Nothing actionable in the device alerts: the recurring
+  `DataVol1`/pool "80%" storage warnings (2026-08-26, 09-05, 09-06, tracked by
+  its own item above) and the power events for the two known unclean losses plus
+  the benign 2026-09-06 restart. **Zero security advisories for the second
+  consecutive run**, which triggered the pre-registered cross-check; see the
+  re-armed item above for the finding (a real publication lull since late June,
+  provisionally). Also turned up a tooling bug that was capping the run at 100
+  messages, now filed as its own item. Re-armed for **2026-09-29**; cadence held
+  at bi-weekly, since Nakama remains non-internet-exposed.
+  _(added 2026-06-28, completed 2026-09-15)_
 
 - ~~2026-09-14~~: **Fixed the unanchored prefix match in archer-boot's
   `contains`** (`lib/bash/fileops`, WORK repo). `[[ $path == "$dir"* ]]` matched

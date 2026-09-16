@@ -77,6 +77,47 @@ seconds apart**, e.g. `2026-08-16 19:01:28` then `19:01:38`. **That is expected
 and is not a fault: do not chase it.** A real outage looks different, staying on
 battery until the UPS gives out.
 
+**There are TWO UPSes in the house, and they must be distinguished by name.**
+They sit on **separate breakers**, so one can lose utility power while the other
+does not: never treat one as evidence about the other's circuit.
+
+| | **Avalir UPS** | **Internet UPS** |
+|---|---|---|
+| Covers | Avalir, its monitor, hub | NAS (Nakama), router (Eero), fiber modem |
+| Model | APC Back-UPS ES **650G1** | APC Back-UPS ES **850G2** |
+| Manufactured | 2024/08/20 | **2022/04/06** |
+| Purchased | 2025-05-21 (by the company) | 2022-08-02 (Amazon) |
+| Serial | `0B2434L09652` | `4B2214P10508` |
+| Rated | | 850 VA / **450 W** |
+| Monitored from | Avalir, `upsc apc` | Nakama, `upsc qnapups` |
+
+Avalir's wired switch is on **neither** UPS: it rode out the 2026-08-16 blip.
+
+These 850G2-class units ship with a **captive USB-A data cable** on the back
+(not a Type-B socket, and not the unit's 2.4 A USB-C *charging* port on top).
+Plugging that into Nakama was the whole intervention, on 2026-09-15: QTS
+auto-detected it and started `usbhid-ups` and `upsd` with no configuration.
+
+**Both UPSes read from Avalir:**
+
+```
+upsc apc                # Avalir UPS   (local NUT)
+upsc qnapups@nakama     # Internet UPS (via Nakama's upsd)
+```
+
+QTS ships `/etc/config/ups/upsd.conf` with `ACCEPT localhost` / `REJECT all`, so
+remote polls are refused ("Server disconnected") until opened up. Do that in the
+QTS GUI (Control Panel -> External Device -> UPS): "Enable network UPS master",
+then add the client IP and tick it. Not by editing the config files, which QTS
+rewrites. Avalir (`<avalir-lan-ip>`) was added 2026-09-15, along with
+**auto-protection after AC fails for 5 minutes**, so an outage shuts Nakama down
+gracefully instead of letting it take another hard cut.
+
+**Security note, carried into the sweep item in [TODO.md](TODO.md):**
+`/etc/config/ups/upsd.users` holds QNAP's stock default login (see `private/network-details.md`) with
+`instcmds = ALL` (which includes shutdown), now LAN-reachable. Nothing uses it,
+since a read-only `upsc` poll needs no credentials at all, only the ACL accept.
+
 Avalir sits behind an **APC Back-UPS ES 650G1** (manufactured 2024/08/20),
 monitored by **NUT** (`nut-server` + `nut-monitor`; `upsc apc` for live state).
 Measured 2026-08-16: from a full battery it carried the load **42 minutes**

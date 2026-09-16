@@ -128,6 +128,66 @@ like $rcalls[1][0], qr{^https://gmail\.googleapis\.com/gmail/v1/users/me/message
 my %lq = URI->new( $rcalls[1][0] )->query_form;
 is $lq{q}, 'from:foo newer_than:7d',	'search passes the Gmail query through';
 is $rcalls[1][1]{Authorization}, 'Bearer AT', 'search authorizes with the bearer token';
+is $lq{maxResults}, 500,			'search asks for the largest page the API allows';
+
+
+# search pagination: users.messages.list caps a page at 500 and DEFAULTS to 100,
+# so an unpaged call silently drops every match past the first page.
+
+# Caching makes the whole walk cost token, page, page.
+
+my $paged_ua = Test::FakeUA->new(
+	HTTP::Response->new(200, 'OK', undef, encode_json({ access_token => 'AT', expires_in => 3599 })),
+	HTTP::Response->new(200, 'OK', undef, encode_json({ messages => [ { id => 'm1', threadId => 't1' },
+																	  { id => 'm2', threadId => 't2' } ],
+														nextPageToken => 'PAGE2' })),
+	HTTP::Response->new(200, 'OK', undef, encode_json({ messages => [ { id => 'm3', threadId => 't3' } ] })),
+);
+
+my $pager = myperl::Gmail->new(
+	client_id		=>	'CID',
+	client_secret	=>	'SECRET',
+	refresh_token	=>	'RT',
+	ua				=>	$paged_ua,
+);
+
+my @all = $pager->search('from:noisy');
+is scalar(@all),	3,		'search accumulates every page, not just the first';
+is $all[2]{id},		'm3',	'search returns stubs from the trailing page';
+
+my @pcalls = $paged_ua->calls;
+is scalar(@pcalls),	3,		'search stops once a page comes back with no nextPageToken';
+my %p1 = URI->new( $pcalls[1][0] )->query_form;
+my %p2 = URI->new( $pcalls[2][0] )->query_form;
+ok !exists $p1{pageToken},			'search sends no pageToken on the first page';
+is $p2{pageToken},	'PAGE2',		'search follows nextPageToken to the next page';
+is $p2{q},			'from:noisy',	'search repeats the query on each page';
+
+
+# access_token memoization.  Helps any caller making several API calls from ONE
+# process; does nothing for the gmail-personal CLI, a fresh process per call.
+
+my $memo_ua = Test::FakeUA->new(
+	HTTP::Response->new(200, 'OK', undef, encode_json({ access_token => 'AT1', expires_in => 3599 })),
+	HTTP::Response->new(200, 'OK', undef, encode_json({ access_token => 'AT2', expires_in => 3599 })),
+);
+
+my $memo = myperl::Gmail->new(
+	client_id		=>	'CID',
+	client_secret	=>	'SECRET',
+	refresh_token	=>	'RT',
+	ua				=>	$memo_ua,
+);
+
+is $memo->access_token,	'AT1',	'access_token fetches a token on first use';
+is $memo->access_token,	'AT1',	'access_token reuses the cached token';
+my @mcalls = $memo_ua->calls;
+is scalar(@mcalls),		1,		'a cached token costs no further requests';
+
+$memo->_token_expires_at( time - 1 );
+is $memo->access_token,	'AT2',	'access_token refetches once the cached token has expired';
+@mcalls = $memo_ua->calls;
+is scalar(@mcalls),		2,		'an expired token costs exactly one more request';
 
 
 # labels: users.labels.list -> the account's labels (system + user).

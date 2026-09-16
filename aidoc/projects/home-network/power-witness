@@ -1,0 +1,193 @@
+#!/usr/bin/env perl
+
+# power-witness: log the power and network state of the Internet UPS cluster.
+#
+# Runs on Avalir: it is always up, and it sits on the OTHER UPS, so it survives
+# events that take the whole Internet cluster down.
+#
+# The Internet UPS is monitored through Nakama's `upsd`, so that monitoring dies
+# exactly when the interesting thing happens.  The Eero and the Nokia are on the
+# SAME UPS as Nakama but on their own power paths, so they break the tie:
+#
+#   Nakama quiet, Eero+Nokia alive   ->  Nakama's own outlet/cord/PSU
+#   everything quiet                 ->  the UPS failed to carry the load
+#   all alive, WAN down              ->  ISP or fiber side, nothing to do with power
+#
+# The log only grows on CHANGE, plus a periodic heartbeat: an absent heartbeat is
+# what tells you Avalir itself went down.
+#
+# NOTE: a detached process does not survive a power cut long enough to flatten
+# Avalir's own UPS, which is precisely one of the events worth recording.  Wire
+# this into `termstart` so it comes back on boot.
+#
+# Usage:
+#   power-witness [options]
+#
+#     --interval N      seconds between polls (default 30)
+#     --heartbeat N     log an unchanged state every N polls (default 60, so ~30m)
+#     --log PATH        log file (default ~/.power-witness.log)
+#     --pidfile PATH    pidfile for termstart's guard-restart (default ~/.power-witness.pid)
+#     --once            poll once, print to stdout, exit (for testing)
+#     --help, -h        this message
+
+use 5.014;
+use warnings;
+use autodie;
+
+use Getopt::Long;
+use POSIX qw(strftime);
+use Socket;
+
+my %opt =
+(
+    interval  => 30,
+    heartbeat => 60,
+    log       => "$ENV{HOME}/.power-witness.log",
+    pidfile   => "$ENV{HOME}/.power-witness.pid",
+);
+Getopt::Long::Configure('require_order');
+GetOptions(\%opt, 'interval=i', 'heartbeat=i', 'log=s', 'pidfile=s', 'once', 'help|h')
+    or die "power-witness: bad options (try --help)\n";
+usage() if $opt{help};
+
+my $EERO  = '192.168.4.1';
+my $NOKIA = '192.168.1.254';
+
+if ($opt{once})
+{
+    say format_state( poll_all() );
+    exit 0;
+}
+
+write_pidfile();
+
+my $last_state = '';
+my $since_beat = 0;
+
+while (1)
+{
+    my $state = format_state( poll_all() );
+
+    # Strip the timestamp before comparing, or every line looks like a change.
+    (my $bare = $state) =~ s/^\S+\s+//;
+    (my $last = $last_state) =~ s/^\S+\s+//;
+
+    if ($bare ne $last or $since_beat >= $opt{heartbeat})
+    {
+        log_line($state, $bare ne $last ? 'CHANGE' : 'beat');
+        $since_beat = 0;
+    }
+    else
+    {
+        $since_beat++;
+    }
+
+    $last_state = $state;
+    sleep $opt{interval};
+}
+
+
+# ---- probes ----------------------------------------------------------------
+
+sub poll_all
+{
+    return {
+        avalir_ups => ups_state('apc'),
+        inet_ups   => ups_state('qnapups@nakama'),
+        eero_upnp  => tcp_open($EERO,  1900) ? 'up' : 'DOWN',
+        eero_dns   => dns_ok()             ? 'up' : 'DOWN',
+        nokia      => tcp_open($NOKIA,  443) ? 'up' : 'DOWN',
+    };
+}
+
+# upsc exits non-zero and prints nothing useful when the server is unreachable,
+# which for the Internet UPS is itself the signal we care about.
+sub ups_state
+{
+    my ($target) = @_;
+
+    my $out = qx{upsc $target 2>/dev/null};
+    return 'UNREACHABLE' unless $out =~ /\S/;
+
+    my ($status)  = $out =~ /^ups\.status:\s*(\S+)/m;
+    my ($charge)  = $out =~ /^battery\.charge:\s*(\S+)/m;
+    my ($load)    = $out =~ /^ups\.load:\s*(\S+)/m;
+
+    return sprintf '%s/%s%%/%s%%', $status // '?', $charge // '?', $load // '?';
+}
+
+sub tcp_open
+{
+    my ($host, $port) = @_;
+
+    my $proto = getprotobyname('tcp');
+    socket(my $sock, PF_INET, SOCK_STREAM, $proto) or return 0;
+
+    my $addr = inet_aton($host) or do { close $sock; return 0 };
+
+    my $ok = eval
+    {
+        local $SIG{ALRM} = sub { die "timeout\n" };
+        alarm 2;
+        my $r = connect($sock, sockaddr_in($port, $addr));
+        alarm 0;
+        $r;
+    };
+    alarm 0;
+    close $sock;
+
+    return $ok ? 1 : 0;
+}
+
+# Resolving an EXTERNAL name through the Eero proves two things at once: the Eero
+# is serving, and the household still has WAN.  A local-only lookup would not.
+sub dns_ok
+{
+    my $out = qx{dig +short +time=2 +tries=1 \@$EERO google.com 2>/dev/null};
+    return $out =~ /^\d+\.\d+\.\d+\.\d+/m ? 1 : 0;
+}
+
+
+# ---- output ----------------------------------------------------------------
+
+sub format_state
+{
+    my ($s) = @_;
+    return sprintf '%s avalir_ups=%s inet_ups=%s eero_upnp=%s eero_dns=%s nokia=%s',
+            strftime('%Y-%m-%dT%H:%M:%S%z', localtime),
+            @{$s}{ qw< avalir_ups inet_ups eero_upnp eero_dns nokia > };
+}
+
+# termstart guard-restarts us by `kill -0` on this pid, matching keymap-mon.
+sub write_pidfile
+{
+    open my $fh, '>', $opt{pidfile};
+    say $fh $$;
+    close $fh;
+}
+
+sub log_line
+{
+    my ($line, $kind) = @_;
+
+    open my $fh, '>>', $opt{log};
+    say $fh "$line [$kind]";
+    close $fh;
+}
+
+# The leading comment block IS the usage text.  The blank line after the shebang
+# has to be skipped explicitly, or the block ends before it starts.
+sub usage
+{
+    open my $fh, '<', __FILE__;
+    my $in_block;
+    while (<$fh>)
+    {
+        next if /^#!/;
+        next if !$in_block && /^\s*$/;
+        last unless s/^# ?//;
+        $in_block = 1;
+        print;
+    }
+    exit 0;
+}

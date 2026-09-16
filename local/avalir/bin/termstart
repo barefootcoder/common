@@ -14,6 +14,15 @@ then
 	nohup ~/local/bin/keymap-mon >/dev/null 2>&1 &
 fi
 
+# power-witness logs the power/network state of the Internet UPS cluster.  It
+# starts from HERE rather than being left detached: an outage long enough to
+# flatten Avalir's own UPS is one of the events most worth recording, and it
+# takes every detached process with it.
+if ! kill -0 "$(cat ~/.power-witness.pid 2>/dev/null)" 2>/dev/null
+then
+	nohup ~/common/aidoc/projects/home-network/power-witness >/dev/null 2>&1 &
+fi
+
 # Vagrant sandbox is rarely used these days.  Let's not waste the memory on it
 # until (unless) we need it.
 # cd $CHEOPSROOT

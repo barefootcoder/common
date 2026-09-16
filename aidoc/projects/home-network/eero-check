@@ -1,0 +1,271 @@
+#!/usr/bin/env perl
+
+# eero-check: query the home Eero mesh through eero's cloud API.
+#
+# The Eero shares the Internet UPS with Nakama, which makes it the one witness
+# that can tell "the Internet UPS failed to hold" from "Nakama's own power path
+# died": same UPS, same instant, so if the Eero rode an event out, the UPS held.
+# See the Internet UPS item in TODO.md for why that distinction keeps mattering.
+#
+# The API is UNOFFICIAL: reverse-engineered from the phone app, undocumented,
+# and free to change without notice.  Treat a sudden 4xx as "eero moved the
+# cheese", not as a network fault.
+#
+# The session token is written to private/eero-creds.json (mode 0600), which is
+# gitignored but still Syncthing-replicated, same as the other creds there.
+#
+# Usage:
+#   eero-check [command] [args]
+#
+#     status            (default) network health plus each Eero node
+#     devices           client devices, connected and offline
+#     raw <path>        GET an arbitrary API path, dump the JSON
+#     login <id>        start auth; <id> is the account email or phone number
+#     verify <code>     finish auth; persists the session token
+#     --json            raw JSON instead of the formatted report
+#     --help, -h        this message
+
+use 5.014;
+use warnings;
+use autodie;
+
+use Getopt::Long;
+use JSON::PP;
+use FindBin qw($RealBin);
+
+use LWP::UserAgent;
+
+my $API   = 'https://api-user.e2ro.com/2.2';
+my $CREDS = "$RealBin/private/eero-creds.json";
+
+my %opt;
+# Without this a phone number in +E.164 form looks like Getopt's increment prefix.
+Getopt::Long::Configure('require_order');
+GetOptions(\%opt, 'json', 'help|h')
+    or die "eero-check: bad options (try --help)\n";
+usage() if $opt{help};
+
+my $command = shift @ARGV // 'status';
+
+my %dispatch =
+(
+    login   => \&do_login,
+    verify  => \&do_verify,
+    status  => \&do_status,
+    devices => \&do_devices,
+    raw     => \&do_raw,
+);
+my $handler = $dispatch{$command}
+    or die "eero-check: unknown command '$command' (try --help)\n";
+
+$handler->(@ARGV);
+exit 0;
+
+
+# ---- commands --------------------------------------------------------------
+
+sub do_login
+{
+    my ($login) = @_;
+    $login or die "eero-check: login needs the account email or phone number\n";
+
+    my $data = api('POST', 'login', { login => $login });
+
+    print pretty($data) if $opt{json};
+
+    my $token = $data->{user_token}
+        or die "eero-check: login gave no user_token (response: " . encode_json($data) . ")\n";
+
+    write_creds({ token => $token, verified => JSON::PP::false });
+
+    say "Requested a code for $login. eero does not confirm delivery, so watch";
+    say "both SMS and the eero app's notifications.";
+    say "Finish with:  eero-check verify <code>";
+}
+
+sub do_verify
+{
+    my ($code) = @_;
+    $code or die "eero-check: verify needs the code eero sent you\n";
+
+    my $creds = read_creds();
+    $creds->{token} or die "eero-check: no pending token; run `eero-check login <email>` first\n";
+
+    api('POST', 'login/verify', { code => $code }, $creds->{token});
+
+    $creds->{verified} = JSON::PP::true;
+    write_creds($creds);
+
+    say "Verified. The session token is stored in $CREDS.";
+}
+
+sub do_status
+{
+    my $account = api_auth('GET', 'account');
+    my @networks = @{ $account->{networks}{data} || [] };
+    @networks or die "eero-check: the account lists no networks\n";
+
+    if ($opt{json})
+    {
+        print pretty([ map { api_auth('GET', strip_url($_->{url})) } @networks ]);
+        return;
+    }
+
+    for my $stub (@networks)
+    {
+        my $net = api_auth('GET', strip_url($stub->{url}));
+
+        say "network:   $net->{name}";
+        say "status:    $net->{status}";
+        say "health:    internet=" . ($net->{health}{internet}{status} // '?')
+                    . "  eero_network=" . ($net->{health}{eero_network}{status} // '?');
+        say "public ip: " . ($net->{wan_ip} // '?');
+        say "gateway:   " . ($net->{gateway_ip} // '?');
+        say "clients:   " . ($net->{clients}{count} // '?');
+
+        my $eeros = api_auth('GET', strip_url($net->{resources}{eeros}));
+        say "";
+        printf "%-22s %-10s %-8s %s\n", 'EERO', 'STATUS', 'GATEWAY', 'MODEL';
+        for my $e (@{ $eeros->{data} || [] })
+        {
+            printf "%-22s %-10s %-8s %s\n",
+                    $e->{location}     // '(unnamed)',
+                    $e->{status}       // '?',
+                    ($e->{gateway} ? 'yes' : 'no'),
+                    $e->{model_number} // $e->{model} // '?';
+        }
+    }
+}
+
+sub do_devices
+{
+    my $account = api_auth('GET', 'account');
+    my @networks = @{ $account->{networks}{data} || [] };
+
+    for my $stub (@networks)
+    {
+        my $net = api_auth('GET', strip_url($stub->{url}));
+        my $devices = api_auth('GET', strip_url($net->{resources}{devices}));
+
+        if ($opt{json})
+        {
+            print pretty($devices->{data});
+            next;
+        }
+
+        printf "%-28s %-16s %-10s %s\n", 'DEVICE', 'IP', 'STATE', 'CONNECTION';
+        for my $d (sort { ($b->{connected} // 0) <=> ($a->{connected} // 0) } @{ $devices->{data} || [] })
+        {
+            printf "%-28s %-16s %-10s %s\n",
+                    substr($d->{display_name} // $d->{hostname} // $d->{mac} // '?', 0, 28),
+                    $d->{ip}                                  // '-',
+                    ($d->{connected} ? 'online' : 'offline'),
+                    $d->{connection_type}                     // '-';
+        }
+    }
+}
+
+sub do_raw
+{
+    my ($path) = @_;
+    $path or die "eero-check: raw needs an API path (e.g. account)\n";
+    print pretty( api_auth('GET', strip_url($path)) );
+}
+
+
+# ---- api -------------------------------------------------------------------
+
+# $token is passed for the verify step, where the creds file does not yet hold a
+# usable session token; everything else goes through api_auth.
+sub api
+{
+    my ($method, $path, $body, $token) = @_;
+
+    my $ua = LWP::UserAgent->new( timeout => 30 );
+    my $url = "$API/$path";
+
+    my @headers = ( 'Content-Type' => 'application/json' );
+    push @headers, ( Cookie => "s=$token" ) if defined $token;
+
+    my $res = $method eq 'POST'
+                ? $ua->post( $url, @headers, Content => encode_json($body // {}) )
+                : $ua->get(  $url, @headers );
+
+    my $data = eval { decode_json( $res->decoded_content ) }
+        or die "eero-check: $method $path returned unparseable content ("
+                . $res->status_line . ")\n";
+
+    my $code = $data->{meta}{code} // 0;
+    unless ($code == 200 or $code == 201)
+    {
+        my $msg = $data->{meta}{error} // $data->{meta}{message} // $res->status_line;
+        die "eero-check: $method $path failed (meta code $code): $msg\n";
+    }
+
+    return $data->{data} // {};
+}
+
+sub api_auth
+{
+    my ($method, $path, $body) = @_;
+
+    my $creds = read_creds();
+    $creds->{verified}
+        or die "eero-check: not authenticated; run `eero-check login <email>` then `verify`\n";
+
+    return api($method, $path, $body, $creds->{token});
+}
+
+# Network resources come back as absolute API paths ("/2.2/networks/123"), which
+# would double the version prefix if fed straight back to api().
+sub strip_url
+{
+    my ($url) = @_;
+    $url //= '';
+    $url =~ s{^/?2\.2/}{};
+    $url =~ s{^/}{};
+    return $url;
+}
+
+
+# ---- creds -----------------------------------------------------------------
+
+sub read_creds
+{
+    -e $CREDS or die "eero-check: no creds at $CREDS; run `eero-check login <email>` first\n";
+    open my $fh, '<', $CREDS;
+    my $json = do { local $/; <$fh> };
+    close $fh;
+    return decode_json($json);
+}
+
+sub write_creds
+{
+    my ($creds) = @_;
+    open my $fh, '>', $CREDS;
+    print $fh JSON::PP->new->canonical->pretty->encode($creds);
+    close $fh;
+    chmod 0600, $CREDS;
+}
+
+sub pretty
+{
+    return JSON::PP->new->canonical->pretty->encode(shift);
+}
+
+# The leading comment block IS the usage text.  The blank line after the shebang
+# has to be skipped explicitly, or the block ends before it starts.
+sub usage
+{
+    open my $fh, '<', __FILE__;
+    my $in_block;
+    while (<$fh>)
+    {
+        next if /^#!/;
+        next if !$in_block && /^\s*$/;
+        last unless s/^# ?//;
+        $in_block = 1;
+        print;
+    }
+    exit 0;
+}
