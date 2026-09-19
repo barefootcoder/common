@@ -1,3 +1,4 @@
-10    * * * * tcsh -c "$HOME/bin/screen-bufsave -Aq"
+# no screen-bufsave here: `screen` is deliberately not run on the file
+# versioning server (work happens in "zadash" windows on Haven/Avalir instead)
 37   01 * * * $HOME/local/bin/sync-hist-to-nas
 #*/5   * * * * grep -qs /mnt/avalir /proc/mounts || /usr/bin/notify-send -u critical -t 0 "Avalir sshfs not mounted!"

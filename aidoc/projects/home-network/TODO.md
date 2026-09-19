@@ -5,6 +5,72 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **anytime**: Create the `.stignore` that excludes vim swapfiles from Syncthing.
+  Both predecessor EC2-sync docs called for one, and the original Action Plan
+  listed it as a design decision ("prevents infinite sync loops from vim
+  artifacts"), but **it was never actually created**: verified 2026-09-18, there
+  is no `~/common/.stignore`. The cost is live and visible in `git status`,
+  which carries synced `.swp` files *and* Syncthing sync-conflict copies of
+  them, e.g. `bin/.st.swp` and
+  `conf/ai/claude/output-styles/.buddy.md.sync-conflict-20260902-170017-5W5TOKX.swp`.
+  Suggested minimum (the `(?d)` prefix lets Syncthing delete them rather than
+  just ignore them):
+  ```
+  (?d).*.sw?
+  (?d).*~
+  ```
+  Worth a moment's thought about whether `.git/` belongs in there too, since the
+  old design said yes but the repo is genuinely shared as a git checkout.
+  Background: [EC2-sync.md](EC2-sync.md).
+  _(added 2026-09-18 while consolidating the EC2-sync docs)_
+
+- **anytime**: Automate `screen-bufcmp -Aq` on a daily cron. **It is not
+  automated on ANY host** (checked every file in `conf/crontab/` on
+  2026-09-18: no host has a `screen-bufcmp` line), which is why quin's
+  `~/local/data/screen-buflog/` had grown to **3.2 GB**. A manual run on
+  2026-09-18 took it to **843 MB**, reclaiming ~2.4 GB with no data loss,
+  since trimming only removes duplicated prefix content. Note
+  `screen-buffer-save-system.md` contradicts itself about this: its "Phase 6:
+  Automation" section is ticked complete, while its "Next Steps" section at
+  the bottom still lists the cron job as a TODO. The cron files settle it:
+  never done. Suggested 2am daily so it never races `screen-bufsave` (which
+  the script already guards against by skipping today's files). Cheap, and it
+  lives in the synced repo so a rebuilt quin inherits it.
+  **GATED, do not do this first:** the user wants the `ai-*` collapse problem
+  in the item below looked at *before* automating, so automation doesn't lock
+  in a trim that is leaving duplicate data behind. Also worth knowing the
+  manual habit is uneven rather than absent: the user runs it on Avalir fairly
+  often and on quin only sometimes, which is most of why quin had 3.2 GB to
+  reclaim and Avalir does not accumulate like that.
+  _(added 2026-09-18 during the quin OOM-kill diagnosis)_
+
+- **anytime (MODERATELY HIGH PRIORITY, and a prerequisite for automating the
+  trim above)**: Teach `screen-bufcmp` to find the overlap point in **Claude Code
+  session buffers**. The 2026-09-18 trim run collapsed most bases well, but the
+  `ai-*` bases did noticeably worse (`ai-common` saved only ~54 MB and
+  `ai-vctools` ~27 MB, against ~428 MB for `ai-cheops` and ~238 MB for
+  `ai-ce`), and the user's read is that the two-step prefix matcher is failing
+  to detect overlap points in Claude Code output, leaving duplicate data
+  behind. Plausible mechanism worth checking first: Claude Code repaints and
+  rewrites lines in place (spinners, progress, streaming output), so the
+  "earlier file is a clean prefix of later file" assumption the algorithm
+  rests on breaks down in a way it does not for ordinary shell scrollback.
+  Explicitly deferred by the user as "a project for another day".
+  _(added 2026-09-18 during the quin OOM-kill diagnosis)_
+
+- **anytime (BLOCKER for replacing the quin: do this before any rebuild)**:
+  Archive `~/local/data/screen-buflog/` to **S3**, then start pruning the oldest
+  local dirs past some cutoff. Right now nothing ages out, so the directory only
+  grows and the manual trim is the sole brake. The user wants the S3 side
+  working **before** any deletion policy.
+  **Why it blocks the rebuild:** the buflog is host-local data that a rebuild
+  destroys, and the current quin is already overdue for replacement, so the
+  window to get this right is the gap before that happens. The user named this
+  explicitly as one of the reasons not to wait for provisioning to solve the
+  other quin issues. See [quin-rebuild-checklist.md](quin-rebuild-checklist.md).
+  Deferred as "another day", but the rebuild is what sets the clock.
+  _(added 2026-09-18 during the quin OOM-kill diagnosis)_
+
 - **anytime**: **Eero cloud API: blocked at auth. Do not hammer the endpoint.**
   `eero-check` (this directory) is written and working; only auth is unresolved.
   `POST /2.2/login` takes an email or a phone. The account email returns
@@ -1090,6 +1156,39 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-18~~: **Zadash's `screen-bufsave` had been dead ~11 months from a
+  Path::Class::Tiny version skew; moot now, but the trap is worth keeping.**
+  Every run died on `Can't locate object method "mkdir" via package
+  "Path::Class::Tiny"` at `screen-bufsave` line 55 (`-d $dir or $dir->mkdir`):
+  Zadash has **0.04_01** under perlbrew perl **5.14.4**, which has `mkpath` but
+  no `mkdir`, while quin, Haven and Avalir all have **0.06**, which has both.
+  Because the day directory is only created once a day, it failed silently from
+  the first new day onward; last good buflog was **2025-10-15**. Resolved by
+  circumstance rather than repair: Zadash no longer runs `screen-bufsave` at
+  all. **Two things to carry forward:** `$dir->mkpath` would have been the
+  portable spelling (it exists in both versions), and when Graymoor is built,
+  don't reproduce a stale perl/CPAN stack or this returns.
+  _(added and completed 2026-09-18)_
+
+- ~~2026-09-18~~: **Gave quin swap, and capped its journal.** A 4 GB `/swapfile`
+  plus fstab entry, on a box that had **zero swap** at ~100% memory commitment:
+  that combination is what made the 2026-09-17 OOM kill possible. Also capped
+  journald at `SystemMaxUse=1G` (it had no cap at all, and had reached 3.8 GB),
+  reclaiming 2.8 GB while keeping ~15 days of retention. Verified recipes for
+  both: [quin-rebuild-checklist.md](quin-rebuild-checklist.md). Incident:
+  [summary:quin-screen-oom-kill.md](summary:quin-screen-oom-kill.md).
+  _(added 2026-09-18, completed 2026-09-18)_
+
+- ~~2026-09-18~~: **Squared up `screen-bufsave -C` across all hosts.** quin and
+  haven now pass `-ACq`, matching Avalir, which had had the fix all along; the
+  README had called it "the easy fix" since Apr 2026 but it lived only in prose,
+  with no TODO item, so it never got applied. Caemlyn's crontab was deleted (the
+  machine is gone for good) and zadash deliberately no longer runs
+  `screen-bufsave` at all. Caveat on what `-C` buys: it only fires
+  `screen-cleanup` at ≥20 stale screen procs, so at one zombie per hour that is
+  ~20 hours of latency, turning a week-long silent outage into a day.
+  _(added 2026-09-18, completed 2026-09-18)_
 
 - ~~2026-09-15~~: **Fixed `myperl::Gmail::search()` silently truncating at 100
   messages.** It passed no `maxResults` and never followed `nextPageToken`, and

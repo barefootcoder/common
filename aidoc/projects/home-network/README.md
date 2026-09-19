@@ -459,6 +459,15 @@ shell start. **To add / remove / modify a cron line, edit the appropriate
 `conf/crontab/<hostname>.cron` in `~/common`** and let makeln pick it up
 (or run `~/common/makeln refresh` manually to apply immediately).
 
+**Don't run `makeln` over `ssh host bash -s`.** It expects the environment an
+interactive tcsh login sets up, and will now abort rather than run
+half-configured. On 2026-09-18, before it was hardened, that same path wiped
+Zadash's crontab outright. To change a remote host's crontab, edit
+`conf/crontab/<host>.cron` and let Syncthing carry it to that host's next
+interactive tcsh. If it must be immediate, build the file yourself (`cat
+conf/crontab/default.cron conf/crontab/<host>.cron`) and pipe it to
+`ssh <host> crontab -`.
+
 Same mechanism applies to **quin** (EC2 sandbox) via the ec2 branch of
 makeln, reading `conf/crontab/quin.cron`.
 
@@ -658,6 +667,18 @@ The following files contain summaries from previous AI collaboration sessions. T
 
 **⚠️ IMPORTANT FOR AI AGENTS**: Read this section whenever the user mentions their "quin", "quin terminal", or EC2 sandbox — including connectivity issues, terminal lockups, or debugging remote sessions.
 
+### Building a replacement quin
+
+**[quin-rebuild-checklist.md](quin-rebuild-checklist.md) is the checklist for
+standing up a new quin**, covering everything `$CHEOPSROOT/launch-ec2/quin`
+does not: Tailscale, Syncthing (v1.30.0 specifically, auto-upgrade off, rescan
+600), swap, the journald cap, and the `/var/npm` prefix. Note the ordering trap
+it opens with: most config deploys itself through the `~/common` Syncthing
+share, but that share does not exist until Tailscale and Syncthing are up by
+hand, so "it just syncs" is false for the whole of Phase 1. Corollary for
+anyone fixing a quin problem: **if the fix can live in the `~/common` repo, put
+it there and a rebuilt quin inherits it for free.**
+
 ### How the User Connects to the Quin
 
 The quin is an **EC2 instance** (not a local Vagrant VM — do not confuse with the local Vagrant sandbox on 127.0.0.1:2222). Connection details:
@@ -719,6 +740,8 @@ The `screen-bufsave` script already has a `-C` flag that runs `screen-cleanup` w
 
 Possible (but unproven) link to the SSH wedge: a stuck `claude` output stream inside screen could fill the per-window buffer, blocking screen's main select loop, which then doesn't service IPC; meanwhile the same backpressure could contribute to the SSH data-channel collapse. Treat this as a hypothesis, not established fact. What *is* established: both wedges are aggravated by very-long-uptime sessions accumulating exotic state.
 
+**2026-09-17: this wedge also got the screen master OOM-killed, not just `sr` hanging.** The 14-month master died to the OOM killer, confirmed from `journalctl -k`, **not** to the `screen-cleanup` run that followed hours later against an already-dead master. `screen` was the box's largest resident process (533 MB of `defscrollback 100000`) on a quin with zero swap. quin and haven now pass `-C`; swap and a journal cap are in place. Full writeup: [summary:quin-screen-oom-kill.md](summary:quin-screen-oom-kill.md).
+
 ### Possible Causes Worth Investigating Before Transport-Level Fixes
 
 The wedge correlates with `claude` activity, but the actual mechanism appears to be **heavy ssh-agent-forwarding traffic** — the connection log routinely shows thousands of `auth-agent@openssh.com` channel opens (~1 per 100 seconds, sustained for days). That polling pattern is suspicious; it suggests *something* on quin is hammering the agent unnecessarily. Candidates to investigate before papering over the symptom:
@@ -738,8 +761,7 @@ Diagnostic approach (when the session is healthy): `lsof -U +c0 | grep "$SSH_AUT
 EC2 sandboxes ("quin" instances) can be configured for bidirectional file sync with Avalir (desktop) using Tailscale VPN and Syncthing. This allows seamless development with automatic sync of `~/common`, `~/work`, and `~/CE` directories.
 
 ### Key Documentation Files (When Working on EC2 Sync)
-- **[EC2-sync-proof-of-concept.md](EC2-sync-proof-of-concept.md)**: Complete test results and current setup
-- **[EC2-sync-automation-roadmap.md](EC2-sync-automation-roadmap.md)**: Detailed automation implementation guide
+- **[EC2-sync.md](EC2-sync.md)**: How the sync works: architecture, the live folder table, installation (v1.30.0 pinning), secrets, and automation options that were designed but never built. Consolidated 2026-09-18 from three now-deleted docs whose stale claims it flags inline, so don't resurrect those from git history.
 - **[syncthing-troubleshooting.md](syncthing-troubleshooting.md)**: Troubleshooting guide for Syncthing sync issues
 - **[ec2-sync-bootstrap.sh](ec2-sync-bootstrap.sh)**: Bootstrap script for new EC2 instances
 - **[/export/proj/common/bin/sandbox-setup](/export/proj/common/bin/sandbox-setup)**: Local script to setup tunnels
@@ -748,8 +770,14 @@ EC2 sandboxes ("quin" instances) can be configured for bidirectional file sync w
 - **[private/ec2-sync-credentials.md](private/ec2-sync-credentials.md)**: Current EC2 instance ID, Tailscale auth key, device IDs
 
 ### Quick Start for AI Agents
+
+**Building a NEW quin? Stop and use [quin-rebuild-checklist.md](quin-rebuild-checklist.md)
+instead of this list.** That checklist owns the new-instance path (Tailscale,
+Syncthing, swap, journal cap, npm prefix) and points back at the tooling here.
+The steps below are for working with an *existing* quin's sync.
+
 If user asks about EC2 sandbox sync:
-1. Read `EC2-sync-proof-of-concept.md` for current state
+1. Read `EC2-sync.md` for how the sync is set up and what is verified current
 2. Check `private/ec2-sync-credentials.md` for instance ID
 3. Run `sandbox-setup <instance-id>` to establish connections
 4. Access Syncthing UI at http://localhost:8388
@@ -757,11 +785,9 @@ If user asks about EC2 sandbox sync:
 6. For Claude Code: MCP servers are configured via project-scoped `.mcp.json` files
    - After initial sync, restart Claude Code to load the configuration
    - Authenticate with `/mcp` command if using OAuth services
-7. **On a newly built quin**, after the folder shares are accepted: set the
-   rescan interval to 600 on `workproj-ce` and `proj-common` *there* (it is a
-   per-device setting and a fresh install defaults to 3600), and confirm the
-   Syncthing version matches the v1.30.0 cluster baseline. Both steps and the
-   failure they prevent are in `syncthing-troubleshooting.md`.
+7. New-instance setup (rescan interval, version baseline, and the rest) has
+   moved to [quin-rebuild-checklist.md](quin-rebuild-checklist.md). Do not
+   re-add it here: one home for that, so it cannot drift.
 
 ## Current Status
 

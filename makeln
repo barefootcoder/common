@@ -1,6 +1,14 @@
 #! /bin/bash
 
-source ./functions
+# Absolute, and checked: a relative `./functions` fails silently when makeln runs
+# from elsewhere, leaving even `die` undefined, so no later check can abort.
+mkln_functions=$(dirname "$(readlink -f "$0")")/functions
+if [[ ! -r $mkln_functions ]]
+then
+	echo "$0: cannot read $mkln_functions" >&2
+	exit 1
+fi
+source "$mkln_functions"
 
 [[ $TCSHRC_DEBUG ]] && echo "mklnDEBUG: starting pre-main checks"
 
@@ -465,6 +473,33 @@ chmod -R go-rwx ~/.ssh
 # (but only on places where we have free rein)
 ##############################################
 
+# `crontab <file>` is a whole-file overwrite with no undo: gate anything lossy.
+function install-crontab
+{
+	local new_crontab=$1
+	local cur_count new_count
+
+	if [[ ! -s $new_crontab ]]
+	then
+		die "refusing to install an empty crontab (from $new_crontab)"
+	fi
+
+	cur_count=$(crontab -l 2>/dev/null | grep -cE '^[^#[:space:]]')
+	new_count=$(grep -cE '^[^#[:space:]]' $new_crontab)
+	if (( new_count < cur_count ))
+	then
+		if ! tty -s
+		then
+			die "crontab would drop from $cur_count entries to $new_count, and there is no terminal to confirm on" \
+				"(re-run interactively, or pipe the file to \`crontab -\` yourself if that is really what you want)"
+		fi
+		confirm "crontab would go from $cur_count entries to $new_count; proceed?" || return 1
+	fi
+
+	echo "updating crontab" >&2
+	crontab $new_crontab
+}
+
 my_crondir=$mydir/conf/crontab
 if [[ $MACHINE_TYPE == "personal" || $MACHINE_TYPE == "work" ]]
 then
@@ -478,8 +513,7 @@ then
 	fi
 	if ! diff <(crontab -l) $tmp_crontab >/dev/null
 	then
-		echo "updating crontab" >&2
-		crontab $tmp_crontab
+		install-crontab $tmp_crontab
 	fi
 elif [[ $MACHINE_TYPE == "ec2"* ]]
 then
@@ -488,8 +522,7 @@ then
 	then
 		if ! diff <(crontab -l) $machine_cron >/dev/null
 		then
-			echo "updating crontab" >&2
-			crontab $machine_cron
+			install-crontab $machine_cron
 		fi
 	fi
 fi

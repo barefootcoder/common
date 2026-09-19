@@ -25,4 +25,4 @@ SHELL=/bin/bash
 USER=bburden
 HOME=/home/bburden
 
-10    * * * * $HOME/bin/launch-perl screen-bufsave -Aq
+10    * * * * $HOME/bin/launch-perl screen-bufsave -ACq

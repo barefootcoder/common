@@ -77,6 +77,17 @@ constantly:
   a `~/.claude/...` path to its real target.  Full map and the new-artifact
   rule: the `/x-claude-setup` skill.
 
+### Clobbered a synced file?  It is almost certainly recoverable.
+This Syncthing share also keeps **file version history**, on a dedicated node
+(Zadash today; Graymoor eventually), under
+`/srv/sync_hist/<share>/.stversions/<relative/path>/`.  It survives a bad version
+propagating everywhere else, and is independent of git, `.bak` files, and editor
+swap files.  Check it before concluding anything is gone, and **before** telling
+the user it is.  Procedure, path mapping, and two traps that will otherwise have
+you reporting "no history" wrongly: the "Recovering a Previous Version of a
+Synced File" section of
+`aidoc/projects/home-network/syncthing-troubleshooting.md`.
+
 ## Key Files and Directories
 - `/bin/t`: Comprehensive test runner with coverage, profiling, and parallel execution
 - `/bin/myperl-cpm`: Dependency installer using App::cpm with cpanfile features
