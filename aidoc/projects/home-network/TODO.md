@@ -5,6 +5,46 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-10-03**: Buy and fit the Internet UPS's replacement battery, an **APC
+  RBC17** (12V 9Ah sealed lead-acid, F2 terminals, user-replaceable). Until it
+  is replaced the UPS is not really providing protection: a battery that fails
+  its self-test is one that drops the load on the next transfer, which is
+  precisely the 2026-08-26 incident. Shut Nakama down gracefully before the swap
+  (`ssh nakama sudo poweroff`, ~70 s), since killing the UPS takes the router
+  and modem with it, then confirm afterwards with `upscmd -u <nut-user> -p <nut-pass>
+  qnapups@nakama test.battery.start.quick`, looking for `ups.test.result: Done
+  and passed`. Worth deciding rather than defaulting into: a genuine cartridge
+  runs $65-85 against roughly $90-130 for a whole new BE850G2, and at 4.5 years
+  this unit's electronics are unproven even though the battery is the confirmed
+  fault. Background:
+  [summary:internet-ups-battery-failure.md](summary:internet-ups-battery-failure.md).
+  _(added 2026-09-19 after the fault-siren incident; two-week window set by the user)_
+
+- **anytime**: Work out why Nakama's `getsysinfo` sensor readings are all null,
+  and whether the system fan is actually failing. It reports `sysfan 1: 0 RPM`,
+  `systmp: 0 C/32 F`, `cputmp:` empty and `hdtmp 1: 0 C/32 F`, unchanged by a
+  full power cycle on 2026-09-19, while `coretemp` reads a flat 41-46 C against
+  a 105 C critical point and the user feels air moving, though "very limited".
+  Working theory is therefore a broken reporting path with a functioning fan.
+  **Not proven, and the cost of being wrong is a cooked NAS.** Two cheap checks:
+  whether the QTS GUI dashboard is also blank (which would put the fault in
+  QTS's sensor path rather than in `getsysinfo`), and whether the fan audibly
+  spins up under sustained load. Meanwhile **trust `hwmon`/`coretemp` over
+  `getsysinfo` on this box.** Background:
+  [summary:internet-ups-battery-failure.md](summary:internet-ups-battery-failure.md).
+  _(added 2026-09-19 while tracing the Internet UPS fault siren)_
+
+- **anytime**: Fix `power-witness` logging nearly every poll as a `[CHANGE]`.
+  It compares the whole formatted state line, and `ups.load` on the Internet UPS
+  flaps continuously between 7% and 8%, so the "only log on change" design is
+  defeated: the log reached **2,578 lines in four days**, and will grow without
+  bound. The signal being watched is `ups.status` and up/down transitions, not
+  load to the percentage point, so the fix is to drop load (and probably charge)
+  out of the change comparison while still recording them in the line, or to
+  round them. Cheap, and it makes the log readable during an actual incident,
+  which is exactly when it matters.
+  _(added 2026-09-19 while tracing the Internet UPS fault siren)_
+
 - **anytime**: Create the `.stignore` that excludes vim swapfiles from Syncthing.
   Both predecessor EC2-sync docs called for one, and the original Action Plan
   listed it as a design decision ("prevents infinite sync loops from vim
@@ -419,12 +459,27 @@ skill scans this file on load and surfaces due/pending items.
     transfers the load to battery, which on a suspect battery reproduces exactly
     the outage under investigation. Shut Nakama down cleanly first, as above.
 
-  Still open: hypothesis 2 (surge-only outlet bank) and hypothesis 4 (transfer
-  relay/inverter), plus the 2026-09-05 single-NAS event, which points at
-  Nakama's own outlet/cord and which **UPS monitoring will not catch** no matter
-  how well configured.
+  **2026-09-19, RESOLVED: hypothesis 1 confirmed.** The battery failed a
+  self-test at 17:09:59 and latched a continuous fault siren that no software
+  control could silence. The UPS was identified by elimination: the tone
+  continued with Nakama **fully powered off**, and stopped the instant UPS power
+  was cut. That power cycle also **wiped the evidence**, leaving `OL CHRG` and
+  `ups.test.result: No test initiated`, which is a cleared latch and not a
+  repair, so **expect the siren back** at the next self-test. Full account, the
+  spurious `OFF` flag, and the NUT beeper traps:
+  [summary:internet-ups-battery-failure.md](summary:internet-ups-battery-failure.md).
+  Replacement is the dated item at the top of this file.
+
+  Still open: the **2026-09-05 single-NAS event**, where Nakama died alone while
+  the Eero stayed up on the same UPS. A failed battery does not explain that
+  one, so it still points at Nakama's own outlet, cord or PSU, and **UPS
+  monitoring will not catch it** however well configured. Hypotheses 2
+  (surge-only outlet bank) and 4 (transfer relay/inverter) are no longer *needed*
+  to explain 2026-08-26, now that a dead battery accounts for it, but neither
+  has been positively disproven.
   _(added 2026-08-27 while investigating the `purple-snapshot` URGENT popup; dated
-  a week out at the user's request; new evidence added 2026-09-05, 2026-09-15)_
+  a week out at the user's request; new evidence added 2026-09-05, 2026-09-15,
+  2026-09-19)_
 
 - **anytime**: Build a durable isolation platform for Avalir's Logitech Z407
   subwoofer, replacing the interim cardboard box (unstable, and it will compress

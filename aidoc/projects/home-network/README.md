@@ -117,6 +117,24 @@ gracefully instead of letting it take another hard cut.
 `/etc/config/ups/upsd.users` holds QNAP's stock default login (see `private/network-details.md`) with
 `instcmds = ALL` (which includes shutdown), now LAN-reachable. Nothing uses it,
 since a read-only `upsc` poll needs no credentials at all, only the ACL accept.
+A state-changing `upscmd`, by contrast, *does* need those credentials:
+`upscmd -u <nut-user> -p <nut-pass> qnapups@nakama <command>`.
+
+**The Internet UPS's battery failed on 2026-09-19, and its beeper is now
+`disabled`.** That setting lives in the unit's NVRAM and survives a power cycle,
+so `ups.beeper.status: disabled` is the expected steady state until someone
+deliberately re-enables it. Two things follow that will otherwise mislead:
+
+- **A silent unit is not a healthy unit here.** Judge by `ups.status` and
+  `ups.alarm`, never by the noise.
+- **The beeper setting does not govern a latched hardware fault siren.** On
+  2026-09-19 the unit sounded continuously with the beeper verifiably
+  `disabled`, and only cutting its power stopped it. `beeper.mute` is worse than
+  useless on this model: it returns `OK` and does nothing at all.
+
+Its replacement battery is an **APC RBC17** (12V 9Ah sealed lead-acid, F2
+terminals, user-replaceable). Full incident account:
+[summary:internet-ups-battery-failure.md](summary:internet-ups-battery-failure.md).
 
 Avalir sits behind an **APC Back-UPS ES 650G1** (manufactured 2024/08/20),
 monitored by **NUT** (`nut-server` + `nut-monitor`; `upsc apc` for live state).
