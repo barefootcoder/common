@@ -36,6 +36,19 @@ in X-Windows:
 		set sound file to wind chimes
 			(look in local/data/sounds)
 
+	autostart entries (~/.config/autostart):
+		# mate-power-manager's entry is linked in by makeln from conf/autostart;
+		# these two aren't tracked: nothing to link until the app is installed
+		alarm-clock-applet:
+			cp /usr/share/applications/alarm-clock-applet.desktop ~/.config/autostart/
+		KeePassXC:
+			turn on "start automatically at system login" in KeePassXC's settings
+			# it writes the .desktop file itself, so don't hand-copy one
+			# keepassxc.ini is NOT tracked: KeePassXC rewrites it on any settings
+			# change, regenerating a plaintext RSA private key into [KeeShare]
+			settings worth re-setting by hand:
+				MinimizeOnStartup, MinimizeToTray, ShowTrayIcon, TrayIconAppearance=colorful
+
 	install fonts
 		as buddy:
 			addfont /export/backup/install/fonts/*

@@ -616,6 +616,9 @@ script's bare name.
   instructions: font archives (`Inconsolata.zip`, installed via `bin/addfont`),
   sideload APKs, one-off .debs. Artifacts needed on multiple machines are
   copied there manually (e.g. `Inconsolata.zip` lives on both Avalir and Haven).
+- **New machine getting KeePassXC? Check `~/.config/keepassxc/keepassxc.ini` for a
+  `[KeeShare]` `Own=` line.** Both Haven and Avalir had one holding a plaintext RSA
+  private key: [summary:keepassxc-keeshare-private-key.md](summary:keepassxc-keeshare-private-key.md).
 
 ### Disaster Recovery
 - **[fire-evac-recovery.md](fire-evac-recovery.md)**: **READ THIS FIRST POST-DISASTER.** Step-by-step recovery from the Backblaze B2 backup. Covers where the keys live on Haven, how to reconfigure rclone, full bucket layout, restoration order, and re-keying afterward. The crypt passphrase and B2 application keys live in `/export/personal/Dropbox/sensitive/` (Syncthing-replicated to Haven).

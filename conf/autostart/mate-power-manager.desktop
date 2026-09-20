@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Power Manager
+Comment=Power management daemon
+Icon=mate-power-manager
+Exec=mate-power-manager
+Terminal=false
+OnlyShowIn=MATE;
+
+# The packaged copy in /etc/xdg/autostart ships this key commented out, so a
+# crash takes the battery icon and the brightness keys out until next login.
+X-MATE-AutoRestart=true

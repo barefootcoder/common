@@ -49,11 +49,6 @@ in X-Windows:
 		|		Music Player Volume Down
 		|			/home/buddy/bin/music-player-volume down (Meta-Down)
 
-	install alarm-clock-applet
-		edit alarm
-		set sound file to wind chimes
-			(look in local/data/sounds)
-
 	set desktop background
 	setup theme
 		main menu / Control Center / Look and Feel / Appearance

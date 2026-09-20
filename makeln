@@ -241,6 +241,21 @@ then
 	fi
 fi
 
+# MATE autostart overrides
+if [[ $MACHINE_TYPE != "vagrant" && $MACHINE_TYPE != "ec2"* ]]
+then
+	autostart_src=$mydir/conf/autostart
+	if [[ -d $autostart_src ]]
+	then
+		[[ -d ~/.config/autostart ]] || mkdir -p ~/.config/autostart
+		cd $autostart_src
+		for file in *
+		do
+			make_link $autostart_src/$file $HOME/.config/autostart/$file
+		done
+	fi
+fi
+
 # splatmoji supplemental emoji data
 # its bundled database stops at Emoji 12.0 (2019), so conf/splatmoji carries
 # everything added since; see conf/splatmoji/README.md
