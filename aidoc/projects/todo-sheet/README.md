@@ -69,6 +69,12 @@ token overflow.
 | Diary         | End-of-day archival of completed daily items             |
 | RecentItems   | FILTER view of RawData items recently added, due, or completed (controlled by `RecentItemsDaysLookback` named range) |
 
+**Recurring Due syntax** (rows in the auto-marked "LAST" zone at the top of the
+tab): `LAST+N` re-adds the task N days after the last completion of an item with
+the same Description; `LAST+A-B` does the same with N drawn at random from A..B
+(inclusive) by `randbetween` in column C, frozen when Add Recurring Tasks copies
+it into RawData.  Either form lands the task today if it has never been done.
+
 Several additional helper tabs (ItemId, Job, JumpTab, PushToday, PushJob) serve
 as lookup tables consumed by the Google Apps Script macros.
 
