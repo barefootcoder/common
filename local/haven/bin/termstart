@@ -11,13 +11,9 @@ sudo cpupower frequency-set -g powersave >/dev/null
 # (CVE-2020-8694) leaves them 0400 root by default, which silently zeroed
 # viv-mon's pkg= and gpu= columns for the entire May 11–13 window.
 sudo chmod a+r /sys/class/powercap/intel-rapl*/energy_uj 2>/dev/null
-# Clamp the package-power constraints to below the ~30W empirical crash
-# threshold.  Stock values were PL1=200W (long_term, 32s window, effectively
-# unconstrained) and PL2=61W (short_term, ~2.4ms window).  Capping to
-# PL1=20W / PL2=27W on package-0 (constraint_0=long_term, constraint_1=
-# short_term).  Idempotent — writing the same value back is a no-op.
-echo 20000000 | sudo tee /sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw >/dev/null
-echo 27000000 | sudo tee /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw >/dev/null
+# RAPL clamp (PL1=20W/PL2=27W) removed 2026-09-21: the writes never stuck, and
+# the live PL1 of 15W is already stricter than the 20W this asked for.  Don't
+# re-add without reading aidoc/projects/home-network/summary:haven-rapl-cap-not-holding.md
 # Cap the iGPU frequency (stock max/boost = 1500 MHz).  The June 4 crash
 # died on a 300->1083 MHz GPU ramp (X/glamor painting a relaunched browser
 # window — the browser itself was already --disable-gpu) while pkg power

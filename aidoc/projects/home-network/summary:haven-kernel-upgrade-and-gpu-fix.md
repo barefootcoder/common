@@ -9,6 +9,9 @@ Haven was experiencing hard crashes (no graceful shutdown, no journal entries) t
 - Alternate (lighter) Vivaldi profile worked fine
 - After crashes, multiple reboot attempts needed before system stabilized
 - Fullscreen video playback in Vivaldi caused intermittent freezes (video froze, audio continued)
+  - **Fuller description (user, 2026-09-21):** the video froze on one frame while
+    audio continued, then **ran at top speed until it caught up**. Rinse, repeat.
+    It is a freeze-then-resync bug, not a flicker: grepping "flicker" misses it.
 - `dmesg` showed `i915 0000:00:02.0: [drm] *ERROR* arb session failed to go in play` on every boot
 
 ### Key Diagnostic Evidence

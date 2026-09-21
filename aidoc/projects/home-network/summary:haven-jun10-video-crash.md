@@ -11,7 +11,7 @@ happen:**
 
 1. **Deeply-discharged battery -> hard bulk-charge.** The battery was at **16%
    and discharging** when office-ac was plugged in at 14:26 (down from running on
-   battery through the day; 40%-health pack, ~30Wh effective, drains fast). A
+   battery through the day; then-40%-health pack, ~30Wh effective, drains fast). A
    near-flat battery charges at maximum current: it pulled a constant ~2.5-2.8A
    / ~21-23W the entire 26 minutes from plug-in to crash (16% -> 64%, still in
    constant-current bulk mode, no taper). That ~21W of charging load stacked on
@@ -173,7 +173,7 @@ So office-usb is doubly good: avoids the suspect adapter AND lowers peak combine
 draw. Much less of a PITA than not charging at all.
 
 ### 2. Don't let the battery run to ~16% before plugging in
-The hard bulk-charge of a near-flat 40%-health battery was the swing factor: it
+The hard bulk-charge of a near-flat then-40%-health battery was the swing factor: it
 added ~21W exactly when video+NoMachine was already loading the system. If the
 pack is kept topped up (plug in earlier / keep it plugged), charging stays in
 trickle/taper and the combined-draw spike never forms -- regardless of adapter.
@@ -245,6 +245,6 @@ cap** (fewer captures+encodes per second). Not yet tried.
   documented hazard since April 2026), but that's the laptop's primary use.
 
 ### 5. The real fix: hardware intervention
-Battery replacement (the 40%-health pack is the root of leg #1) + repaste + cap
+Battery replacement (the then-40%-health pack is the root of leg #1) + repaste + cap
 inspection, plus replacing the office-ac adapter. Now higher priority per the
 user. Tracked at 2026-08-03 re-check (gated on acquiring the replacement battery).

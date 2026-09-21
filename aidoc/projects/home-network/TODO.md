@@ -20,6 +20,84 @@ skill scans this file on load and surfaces due/pending items.
   [summary:internet-ups-battery-failure.md](summary:internet-ups-battery-failure.md).
   _(added 2026-09-19 after the fault-siren incident; two-week window set by the user)_
 
+- **anytime (needs a deliberate time window, per the user's own practice)**: Decide
+  on the **Vivaldi 7.9 to 8.x upgrade**. Both boxes are `apt-mark hold`ed at
+  **7.9.3970.64/.67** (7.9 shipped 2026-03-19); current stable as of 2026-09-21 is
+  **8.2.4133.68**, riding Chromium 152 ESR. So we are **three major versions and
+  roughly six months behind**. Verdict on the issues in play: **irrelevant to the
+  mic fault** (nothing in 8.0 – 8.2 touches capture-device selection; the root
+  cause is PulseAudio's, not Vivaldi's), and **ambiguous-to-unhelpful on the video
+  freeze**, since 8.2 does carry real Linux media work
+  (`[Linux][Media] Open media video formats will not play on modern distros
+  VB-131482`, plus an FFmpeg rebase on Chromium 152) but nothing naming the
+  freeze/desync signature, and no new Vivaldi-specific GPU flags (the
+  finer-grained middle-ground flags are stock Chromium and already available on
+  7.9). **The real cost is exactly the thing the user upgrades reluctantly for:**
+  8.0 is the "Unified" redesign, the biggest UI overhaul in Vivaldi's history, with
+  all toolbars on one edge-to-edge surface and six preset layouts, and forum users
+  explicitly report it **breaking custom CSS mods**. The CSS-mod entry point also
+  appears to have moved from `chrome://flags/#vivaldi-css-mods` to
+  `vivaldi://experiments` plus Settings -> Appearance -> Custom UI Modifications,
+  so budget real time to rework `~/common/vivaldi-patch/`. **Recommendation: do
+  not upgrade for these issues, since it fixes none of them; upgrade when a layout
+  repair window exists, and treat the security currency of Chromium 152 as the
+  actual reason to do it.** _(added 2026-09-21 during the Haven mic diagnosis)_
+
+- **anytime (user agreed to run this; do NOT run it unattended)**: Test whether
+  Vivaldi still needs `--disable-gpu` on Haven, then likely drop it while KEEPING
+  `--disable-gpu-compositing`.
+
+  **The two flags have different histories, and neither one fixed the video
+  freeze.** `--disable-gpu-compositing --enable-webgl` came 2025-08-20 for a
+  runaway GPU process; full `--disable-gpu` was *rejected* then for breaking WebGL
+  (which is why `--enable-webgl` exists at all), and only arrived 2026-05-11 in
+  `bin/vivaldi-guard` as crash limp-along. The freeze is documented in
+  [summary:haven-kernel-upgrade-and-gpu-fix.md](summary:haven-kernel-upgrade-and-gpu-fix.md),
+  root-caused to the i915 driver on kernel 6.1-oem; the **6.1 to 6.8 kernel
+  upgrade was the fix**, and that doc already flagged the flags as probably
+  removable once it landed.
+
+  **For removal:** the June 4 mechanism was a GPU ramp to 1083MHz and
+  `gt_max_freq_mhz`/`gt_boost_freq_mhz` are now pinned at 400, so it cannot
+  recur; and the freeze's root cause is gone (kernel `6.8.0-100-generic`, with
+  the `arb session failed` signature at zero occurrences).
+
+  **Against, correcting an optimistic earlier read:** dropping the flag probably
+  will NOT buy the efficient hardware media engine, because **Chromium has
+  disabled VA-API decode on Linux by default since v91**. It restores GPU
+  compositing (the crash-risk part) while decode likely stays software unless
+  `--enable-features=VaapiVideoDecoder` is added with a working driver, and
+  `vainfo` is not installed so this is unverified. Vivaldi-forum reports also put
+  this freeze class *on* hardware decode, with disabling it as the cure.
+
+  **Test:** wait for a tapered charge (bulk charge is leg #1 of the June 10
+  crash) AND no active NoMachine session (the guard blocks Vivaldi outright).
+  Confirm `viv-mon` is running, then launch Vivaldi by hand without the flag on a
+  throwaway `--user-data-dir`, NOT by editing `bin/vivaldi-guard`. Play a YouTube
+  video, and A/B against the same video with the flag, to tell "fixed" from
+  "never happens on this build any more". Change the guard only if it passes; if
+  it does, it likely fixes videoconferencing in Vivaldi too.
+  _(added 2026-09-21 during the Haven mic diagnosis)_
+- **anytime (check after the next video call on Haven)**: Verify Haven's mic
+  input port has not re-pinned itself to the empty headset jack. On 2026-09-17 a
+  failed Vivaldi meeting pinned `analog-input-headset-mic` on the ALC256 capture
+  source and persisted it in PulseAudio's card database, which killed the mic in
+  ungoogled-chromium days later; fixed 2026-09-21, but nothing prevents a repeat.
+  The failure is silent and surfaces later as a dead mic, so check rather than
+  assume: `pactl list sources | awk '/Name: alsa_input/,/Formats/' | grep 'Active
+  Port:'` should read `analog-input-internal-mic`, and `pactl get-default-source`
+  should be `alsa_input.pci-0000_00_1f.3.analog-stereo` (NOT the `.monitor`).
+  **If it has re-pinned, just run `fix-audio --mic`**: as of 2026-09-21
+  `root/sbin/fix-audio` detects and repairs this whole fault class (port, default
+  source, mute, gain) and deliberately will not bounce pulse to do it.
+  **Also worth deciding:**
+  whether to stop attempting meetings in Vivaldi on Haven entirely, since they
+  never work anyway and now demonstrably break the mic for the other browser.
+  Note the GUI cannot fix this—Sound Preferences will not let the connector be
+  changed. Background:
+  [summary:haven-mic-input-port-pinned.md](summary:haven-mic-input-port-pinned.md).
+  _(added 2026-09-21 during the Haven mic diagnosis)_
+
 - **anytime**: Work out why Nakama's `getsysinfo` sensor readings are all null,
   and whether the system fan is actually failing. It reports `sysfan 1: 0 RPM`,
   `systmp: 0 C/32 F`, `cputmp:` empty and `hdtmp 1: 0 C/32 F`, unchanged by a
@@ -951,7 +1029,7 @@ skill scans this file on load and surfaces due/pending items.
   (USB-C) instead of the suspect office-ac adapter -- avoids the suspect
   adapter+cable path AND USB-C PD's lower wattage limits the bulk-charge spike;
   (2) **don't let the battery run down to ~16% before plugging in** -- a near-flat
-  40%-health pack bulk-charges at a constant ~21W, which is what stacked onto the
+  then-40%-health pack bulk-charges at a constant ~21W, which is what stacked onto the
   video+NoMachine load and crossed the adapter's limit. Keeping it topped up keeps
   charging in trickle/taper. Both are user habits, captured here so they're not
   lost. See `summary:haven-jun10-video-crash.md` "Mitigations". _(added 2026-06-10
@@ -1024,20 +1102,28 @@ skill scans this file on load and surfaces due/pending items.
 - **2026-08-03** — Hardware intervention on Haven: battery replacement + CPU/GPU
   repaste + visual capacitor inspection. Originally targeted May 24–25 weekend;
   pushed out a week on 2026-05-25, then pushed out ~2 months on 2026-06-03 (user
-  hasn't bought a replacement battery and won't for a while -- the whole job is
+  hasn't bought a replacement battery and won't for a while: the whole job is
   gated on acquiring the battery, so this date is a re-check, not a hard deadline).
-  _(added 2026-05-23 during May 22 double-crash mitigations)_
-
-- **anytime** — Validate RAPL cap is working: after the next `termstart` / boot,
-  check that `viv-mon.log` shows `pkg=` values not exceeding ~27W in normal use.
-  If the cap is being ignored (some BIOSes lock RAPL), we'll need a different
-  approach. _(added 2026-05-23 during May 22 double-crash mitigations)_
-
-- **anytime** — If a third Haven crash occurs during boot (before `termstart` has
-  run and applied the RAPL cap), consider moving the `intel-rapl:0` writes into a
-  systemd unit ordered before `juno-pp` and `TLP`, so the cap is in place before
-  the userspace burst. Not urgent unless another boot crash happens.
-  _(added 2026-05-23 during May 22 double-crash mitigations)_
+  **Battery sourced 2026-09-21, pending the user's price check:** the part is
+  **`L140BAT-4`** (7.7V, 73Wh, 9350mAh, 4-cell Li-polymer, cell
+  `2ICP5/50/112-2`); the NS-series Clevo SKUs for this chassis are
+  `6-87-NS50S-72B00-E` / `6-87-NS70S-72B00`, and the same pack is also stamped
+  `6-87-L140S-72B01`. **Reject anything listed at 15.2V or ~53Wh: that is a
+  different pack.** Match on "7.7V + 73Wh + L140BAT-4", not on a seller's model
+  list, since aftermarket listings advertise L140/System76 fit and omit the
+  NS-series entirely. Genuine-Clevo option seen at sparepartworld ~$126; various
+  no-name aftermarket ~$50 on Amazon. Given this box's power-delivery fault
+  history the genuine pack is the better buy. Juno has no online spares page, so
+  emailing them for the exact SKU for this build is worth a shot.
+  Health **re-measured 31.2% of design on 2026-09-21, unchanged from the
+  2026-08-31 reading**, so the pack is degraded but stable, not actively falling
+  off a cliff. (Do not read the `then-40%-health` figures in the June 2026 crash
+  summaries as current: see the battery paragraph in `README.md`, which is the
+  authoritative source.) `cycle_count` reads 0 because the EC provides no real
+  pack telemetry, so every health figure here is energy-full-vs-design, not a
+  vendor gauge.
+  _(added 2026-05-23 during May 22 double-crash mitigations; battery sourced
+  2026-09-21 during the Haven mic diagnosis)_
 
 - **anytime** — Verify the deep-S3 + LID0-disarm suspend fix on Haven before next
   travel: hit Suspend from the menu, wait ~1 minute, close+open the lid (nothing
@@ -1211,6 +1297,27 @@ skill scans this file on load and surfaces due/pending items.
   _(added 2026-07-31 during the vim control-key-map heisenbug work)_
 
 ## Done
+
+- ~~2026-09-21~~: **The RAPL package-power cap was never actually in force, and
+  has now been removed rather than repaired.** Answers the long-open "Validate
+  RAPL cap is working" item. Measured 20 days into an uptime: PL1 **15W**, PL2
+  **61W**, against the 20W/27W `termstart` wrote. termstart demonstrably ran (its
+  `chmod`, the 400MHz GPU cap, the governor and `viv-mon` autostart all still in
+  force), so only the RAPL writes failed to stick, and RAPL is **not** BIOS-locked
+  as that item guessed: a no-op write is accepted. Ruled out AC-vs-battery
+  (identical on both) and TLP's `PLATFORM_PROFILE_*` (that ACPI interface does not
+  exist here); leading unproven suspect is **thermald**. **Decision (user):
+  declare it moot and drop it**, since live PL1 15W is already stricter than the
+  20W we asked for, so forcing it would *raise* sustained power, and the June 4
+  killer was a sub-ms transient RAPL cannot see. Applied to
+  `local/haven/bin/termstart`. This also retires the companion item about moving
+  the `intel-rapl:0` writes into a systemd unit ahead of `juno-pp`/TLP: there are
+  no writes left to order. Caveat recorded in the script and the summary: stock
+  PL1 is 200W, so the protective 15W is thermald's doing, and if PL1 is ever seen
+  back at 200W this needs revisiting.
+  [summary:haven-rapl-cap-not-holding.md](summary:haven-rapl-cap-not-holding.md).
+  _(added 2026-05-23 during May 22 double-crash mitigations, resolved 2026-09-21
+  during the Haven mic diagnosis)_
 
 - ~~2026-09-18~~: **Zadash's `screen-bufsave` had been dead ~11 months from a
   Path::Class::Tiny version skew; moot now, but the trap is worth keeping.**

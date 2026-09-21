@@ -8,6 +8,11 @@
 #   - Modern systemd-managed PulseAudio (Ubuntu 22.04+ / Mint 21.x)
 #   - Older standalone PulseAudio (pre-systemd user services)
 #   - Systems with PipeWire running alongside PulseAudio
+#
+# The capture (microphone) path is repaired separately from the escalation
+# below, and deliberately never feeds it. Nothing the ladder does (bouncing
+# pulse, nuking it, alsa force-reload) can fix a mis-selected input port, so
+# letting a dead mic escalate would take the music player down for nothing.
 
 
 readonly ME=${0##*/}
@@ -15,6 +20,8 @@ readonly USER_RUNTIME=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 readonly PULSE_DIR=$USER_RUNTIME/pulse
 readonly VOL_FLOOR=5			# any volume below this %, treat as "broken silent"
 readonly VOL_RESTORE=60			# target volume on restore
+readonly MIC_FLOOR=30			# any capture gain below this %, treat as "too quiet to use"
+readonly MIC_RESTORE=40			# target capture gain on restore
 readonly BOUNCE_WAIT=2			# seconds to wait after bouncing pulse
 
 
@@ -22,12 +29,33 @@ function usage
 {
 	cat <<EOM
 
-usage: $ME [--check] [--no-player] [--start-at N] [--help]
+usage: $ME [--check] [--mic] [--no-player] [--start-at N] [--help]
 
     --check        : probe only; exit 0 if audio looks healthy, 1 if not
+    --mic          : repair only the capture (microphone) path, then stop
     --no-player    : skip the music-player restart after a pulse bounce
     --start-at N   : skip ahead to escalation stage N (1..4)
     --help         : this message
+
+The capture path is always checked and repaired first, cheaply, before any
+of the output escalation below is considered:
+
+    - a default source that is not a real capture device is pointed at one.
+      That covers a sink monitor (apps asking for the "default" mic then
+      record a loopback of the speakers) and virtual sources such as
+      NoMachine's nx_remapped_out, which pulse will happily auto-select
+    - an active input port pulse flags "not available" (a headset jack with
+      nothing in it) is switched to the best port that IS available
+    - a muted source is unmuted, and a gain below ${MIC_FLOOR}% is raised to ${MIC_RESTORE}%
+
+A broken mic never escalates: the stages below cannot fix a mis-selected
+port, so they are gated purely on the OUTPUT being broken.
+
+Nor does a silent local sink escalate while this desktop is being SERVED
+over NoMachine (nxnode.bin -H, or a hosted nxagent session), because its
+audio is redirected to the viewer and the local sink is silent on purpose.
+A session in the other direction, this box merely VIEWING another machine
+(nxplayer.bin), does not affect local audio and is ignored.
 
 Escalation stages (each is tried only if the previous didn't restore audio):
 
@@ -73,6 +101,7 @@ fi
 
 # defaults
 check_only=false
+mic_only=false
 restart_player=true
 start_at=1
 
@@ -80,6 +109,7 @@ while [[ $# -gt 0 ]]
 do
 	case $1 in
 		--check)		check_only=true ; shift ;;
+		--mic)			mic_only=true ; shift ;;
 		--no-player)	restart_player=false ; shift ;;
 		--start-at)		start_at=$2 ; shift 2 ;;
 		--help|-h|-\?)	usage ; exit 0 ;;
@@ -146,6 +176,231 @@ function pulseaudio-systemd-known
 {
 	systemctl --user list-unit-files pulseaudio.service 2>/dev/null \
 		| grep -q '^pulseaudio.service'
+}
+
+function nomachine-serving-here
+{
+	# Is a NoMachine session being served BY this box?  If so the local sink is
+	# silent on purpose (its audio goes to the viewer).  Direction is the whole
+	# point; taxonomy as in `bin/vivaldi-guard`:
+	#	`nxnode.bin -H` : this desktop served	-> yes
+	#	`nxagent`       : session hosted here	-> yes
+	#	`nxplayer.bin`  : this box viewing another	-> NO, local audio unaffected
+	#
+	# Two traps: anchor on `-H`, since a bare `nxnode.bin` worker runs always;
+	# and match the process NAME rather than `pgrep -f`ing the whole pattern,
+	# which also matches any shell whose cmdline contains it.  A false positive
+	# makes this script silently refuse to repair real breakage.
+	pgrep -x nxagent >/dev/null 2>&1 && return 0
+
+	local pid
+	for pid in $(pgrep -x nxnode.bin 2>/dev/null)
+	do
+		if tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null \
+			| grep -qE '(^| )-H( |$)'
+		then
+			return 0
+		fi
+	done
+	return 1
+}
+
+
+### capture path: probes and repairs
+#
+# Written against whatever pulse reports rather than against named devices, so
+# it works on any of these boxes.  An explicitly chosen input port outranks
+# module-switch-on-port-available, so a bad one does NOT self-heal, and the
+# Sound Preferences applet will not let it be changed.  Background:
+# aidoc/projects/home-network/summary:haven-mic-input-port-pinned.md
+
+
+function real-input-sources
+{
+	# Actual capture hardware: no sink monitors, and none of the virtual sources
+	# other software injects (NoMachine's `nx_remapped_out` is fed from its own
+	# null sink, so it looks like a mic and records nothing).  Filtered by
+	# driver, not name, to keep working for bluetooth and USB mics.
+	pactl list short sources 2>/dev/null \
+		| awk '$2 !~ /\.monitor$/ &&
+			$3 !~ /null-sink|remap|loopback|echo-cancel|virtual|combine|tunnel|pipe/ \
+			{ print $2 }'
+}
+
+function source-volume-pct
+{
+	# integer % gain of the named source (channel 0)
+	local src=$1
+	pactl get-source-volume "$src" 2>/dev/null \
+		| sed -nE '1 s/.*[[:space:]]([0-9]+)%[[:space:]].*/\1/p'
+}
+
+function input-ports
+{
+	# one line per port of the named source:
+	#	<port> <priority> ok|no active|-
+	# where "no" means pulse flags the port "not available" (nothing is
+	# plugged into that jack)
+	local src=$1
+	pactl list sources 2>/dev/null | awk -v want="$src" '
+		/^Source #/						{ insrc = 0 ; inports = 0 }
+		/^[[:space:]]+Name: /			{ insrc = ($2 == want) ; inports = 0 }
+		insrc && /Active Port: /		{ active = $3 ; inports = 0 }
+		insrc && /^[[:space:]]+Ports:/	{ inports = 1 ; next }
+		inports && /^[[:space:]][[:space:]]+[^[:space:]]/ {
+			name = $1 ; sub(/:$/, "", name)
+			prio = 0
+			if (match($0, /priority: [0-9]+/))
+				prio = substr($0, RSTART + 10, RLENGTH - 10)
+			n++ ; pname[n] = name ; pprio[n] = prio
+			pavail[n] = ($0 ~ /not available/) ? "no" : "ok"
+		}
+		END {
+			for (i = 1; i <= n; i++)
+				printf "%s %s %s %s\n", pname[i], pprio[i], pavail[i], \
+					(pname[i] == active ? "active" : "-")
+		}
+	'
+}
+
+function active-input-port
+{
+	input-ports "$1" | awk '$4 == "active" { print $1 }'
+}
+
+function best-input-port
+{
+	# highest-priority port that pulse does not flag unavailable
+	input-ports "$1" | awk '$3 == "ok"' | sort -k2,2nr | awk 'NR == 1 { print $1 }'
+}
+
+function input-port-ok
+{
+	# a source with no ports at all (many USB mics) has nothing to get wrong
+	local src=$1 table active
+	table=$(input-ports "$src")
+	[[ $table ]] || return 0
+	active=$(awk '$4 == "active" { print $1 }' <<< "$table")
+	[[ $active ]] || return 0
+	awk -v p="$active" '$1 == p { exit($3 == "ok" ? 0 : 1) }' <<< "$table"
+}
+
+function source-usable
+{
+	local src=$1 table
+	table=$(input-ports "$src")
+	[[ $table ]] || return 0
+	awk '$3 == "ok" { found = 1 } END { exit !found }' <<< "$table"
+}
+
+function source-is-real
+{
+	# Guards against a default source that records nothing.  Testing only for a
+	# sink monitor is not enough: module-switch-on-connect will happily promote
+	# NoMachine's virtual source to default the moment a session starts.
+	local src=$1
+	[[ $src ]] || return 1
+	real-input-sources | grep -qxF -- "$src"
+}
+
+function pick-input-source
+{
+	# prefer a real capture device that actually has a usable port
+	local src
+	while read -r src
+	do
+		[[ $src ]] || continue
+		if source-usable "$src"
+		then
+			echo "$src"
+			return 0
+		fi
+	done < <(real-input-sources)
+	real-input-sources | head -1
+}
+
+function mic-up
+{
+	# the capture level: pulse responsive, default source a real input
+	# rather than a sink monitor, unmuted, on a port that is actually
+	# there, and not dialed below usability
+	pulse-up || return 1
+	local src
+	src=$(pactl get-default-source 2>/dev/null) || return 1
+	source-is-real "$src" || return 1
+	[[ $(pactl get-source-mute "$src" 2>/dev/null) == "Mute: no" ]] || return 1
+	input-port-ok "$src" || return 1
+	local pct
+	pct=$(source-volume-pct "$src")
+	[[ $pct ]] && (( pct >= MIC_FLOOR ))
+}
+
+function fix-input-port
+{
+	local src=$1
+	input-port-ok "$src" && return 0
+
+	local active best
+	active=$(active-input-port "$src")
+	best=$(best-input-port "$src")
+	if [[ -z $best ]]
+	then
+		msg "  no available input port on $src (is anything plugged in?)"
+		return 1
+	fi
+	[[ $best != "$active" ]] || return 0
+	msg "  input port '$active' is not available; switching to '$best'"
+	pactl set-source-port "$src" "$best"
+}
+
+function unmute-and-floor-mic
+{
+	local src=$1
+	if [[ $(pactl get-source-mute "$src" 2>/dev/null) != "Mute: no" ]]
+	then
+		msg "  unmuting $src"
+		pactl set-source-mute "$src" 0
+	fi
+
+	local pct
+	pct=$(source-volume-pct "$src")
+	if [[ $pct ]] && (( pct < MIC_FLOOR ))
+	then
+		msg "  raising capture gain from ${pct}% to ${MIC_RESTORE}%"
+		pactl set-source-volume "$src" ${MIC_RESTORE}%
+	fi
+}
+
+function make-default-source
+{
+	local src=$1
+	[[ $(pactl get-default-source 2>/dev/null) == "$src" ]] && return 0
+	msg "  setting default source to $src"
+	pactl set-default-source "$src"
+}
+
+function repair-mic
+{
+	pulse-up || return 1
+
+	local src
+	src=$(pactl get-default-source 2>/dev/null)
+	if ! source-is-real "$src"
+	then
+		src=$(pick-input-source)
+	fi
+	if [[ -z $src ]]
+	then
+		msg "  no capture device found at all"
+		return 1
+	fi
+
+	# Order matters: fix the PORT before touching the default source.
+	# Pointing the default at a source whose active port is unavailable
+	# just gets it demoted straight back to the sink monitor.
+	fix-input-port "$src"
+	unmute-and-floor-mic "$src"
+	make-default-source "$src"
 }
 
 
@@ -272,7 +527,67 @@ function done-if-audio-up
 }
 
 
-### probe
+### probe only: report both paths, change nothing
+
+
+if $check_only
+then
+	healthy=true
+
+	if mic-up
+	then
+		msg "capture path OK"
+	else
+		msg "capture path BROKEN"
+		healthy=false
+	fi
+
+	if audio-up
+	then
+		player=$(running-player)
+		if [[ $player ]] && ! player-has-stream "$player"
+		then
+			msg "output path OK, but $player has no sink-input attached"
+			healthy=false
+		else
+			msg "output path OK"
+		fi
+	elif nomachine-serving-here
+	then
+		msg "output path silent, but this desktop is being SERVED over NoMachine"
+		msg "  (audio is redirected to the viewer; not counting that as broken)"
+	else
+		msg "output path BROKEN"
+		healthy=false
+	fi
+
+	$healthy && exit 0
+	exit 1
+fi
+
+
+### capture path first: cheap, idempotent, and gated separately from the
+### output escalation, which can do nothing for it
+
+
+if mic-up
+then
+	$mic_only && msg "capture path looks healthy; nothing to do"
+else
+	msg "capture path looks broken; repairing"
+	repair-mic
+	if mic-up
+	then
+		msg "capture path OK (repaired)"
+	else
+		msg "capture path still not right; see 'pactl list sources'"
+	fi
+fi
+
+$mic_only && exit 0
+
+
+### output probe
 
 
 if audio-up
@@ -282,7 +597,6 @@ then
 	if [[ $player ]] && ! player-has-stream "$player"
 	then
 		msg "audio healthy, but $player has no sink-input attached"
-		$check_only && exit 1
 		restart-music-player
 		exit 0
 	fi
@@ -290,7 +604,16 @@ then
 	exit 0
 fi
 
-$check_only && exit 1
+# Bail before escalating if this desktop is being served over NoMachine: the
+# local sink is silent on purpose, and stages 1-4 would blast the speakers
+# back to VOL_RESTORE and restart the music player for no reason.
+if nomachine-serving-here
+then
+	msg "output is silent, but this desktop is being SERVED over NoMachine,"
+	msg "  so its audio is redirected to the viewer: expected, not broken."
+	msg "  Not escalating. Re-run after the session ends if output is still wrong."
+	exit 0
+fi
 
 
 ### escalation
