@@ -394,3 +394,28 @@ Syncthing share, so each profile now replicates across the backup-share mesh
 (redundant + within fire-evac B2 backup scope). These are vivaldi-*only* profile
 roots, unlike the 2025-dated `config/<host>-<date>/` entries which are full
 `~/.config` snapshots -- hence the `pre-7.9` tag to distinguish them.
+
+## The layout constraint that governs every future upgrade
+
+**Required toolbar order, top to bottom: menu, address bar, bookmarks, tabs, tab
+stack.** Reference screenshot of the correct end state, achieved on Avalir after
+the 7.9 upgrade:
+`~/docs/ai/screenshots/vivaldi-tab-bar-avalir-post-upgrade-7.9-3.png`.
+
+This is the whole reason the 8.0 hold exists, and it is the single criterion for
+lifting it. What the user rejects is tabs pinned above everything else with no
+way to move them back. **Do not treat this as a preference to be argued with or
+worked around with a compromise:** he has tried living with it, and 30 years of
+the tab indicator sitting directly above the tab display means his eyes and mouse
+go to the wrong place continuously.
+
+So the win condition for any future Vivaldi version is narrow and checkable: **can
+it produce that order natively**, by any means at all including a setting with no
+GUI. If yes, the blocker is gone and upgrading becomes an ordinary
+cost/benefit conversation. Reproducing it through CSS mods again is acceptable but
+is the fallback, not the win.
+
+Everything else about 7.9 is fine by him. Usage complaints are minimal, and the
+only irritating ones (MapQuest and Here WeGo failing on WebGL) are probably the
+`--disable-gpu` flag rather than the browser: tracked as an acceptance test on the
+flag-test item in `TODO.md`.

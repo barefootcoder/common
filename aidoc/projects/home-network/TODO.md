@@ -43,9 +43,60 @@ skill scans this file on load and surfaces due/pending items.
   repair window exists, and treat the security currency of Chromium 152 as the
   actual reason to do it.** _(added 2026-09-21 during the Haven mic diagnosis)_
 
-- **anytime (user agreed to run this; do NOT run it unattended)**: Test whether
-  Vivaldi still needs `--disable-gpu` on Haven, then likely drop it while KEEPING
-  `--disable-gpu-compositing`.
+- **2026-12-21 (recurring, quarterly)**: **Vivaldi release watch.** Both boxes are
+  `apt-mark hold`ed on **7.9** and that is a deliberate, documented hold, not
+  drift: see `summary:vivaldi-7.9-upgrade-and-haven-instability.md`, which pinned
+  against **8.0**'s "Unified" UI redesign because it touches the exact tab/chrome
+  surface the CSS mods target, and separately notes 8.0's tab-engine rewrite broke
+  tab-open positioning in some setting combos. The plan is to stay put and check
+  in, not to upgrade on a schedule.
+
+  **THE ONE BLOCKER is a single crisp test: can the release produce the required
+  toolbar order natively?** Order, criterion, reference screenshot and why it is
+  not negotiable are all in the "layout constraint" section of
+  `summary:vivaldi-7.9-upgrade-and-haven-instability.md`. If yes, the blocker is
+  gone and upgrading becomes a normal conversation.
+
+  Each check, report three things: (1) has the tab-bar ordering constraint become
+  satisfiable natively; (2) has anything shipped that he would actually *want*,
+  which is the other trigger for a pros-and-cons conversation; (3) how far behind
+  the Chromium base now is, since security currency is the one cost that
+  compounds while sitting still.
+
+  **Two things that will eventually force the issue regardless**, so watch for
+  them rather than waiting to be surprised: an extension he depends on dropping
+  backward compatibility (has not happened in a while, but he expects it), and a
+  Chromium vulnerability severe enough that sitting on 7.9 stops being defensible.
+  Treat the latter as a circuit breaker that overrides the hold.
+
+  Usage complaints on 7.9 are otherwise minimal. The notable exceptions, MapQuest
+  and Here WeGo failing on WebGL, are probably the `--disable-gpu` flag rather
+  than the version: see the 2026-09-28 flag-test item, which tests them.
+  _(added 2026-09-21 during the Haven mic diagnosis; first check due one quarter
+  out, then quarterly)_
+
+- **2026-09-28 (user agreed to run this; PING HIM if it has not happened by then;
+  do NOT run it unattended)**: Test whether Vivaldi still needs `--disable-gpu` on
+  Haven, then likely drop it while KEEPING `--disable-gpu-compositing`.
+
+  **The hardware can absolutely do hardware video, which was verified 2026-09-21
+  after installing `vainfo`:** Intel iHD driver 22.3.1, VA-API 1.14, 59
+  entrypoints, covering **VP9, AV1, H.264 and HEVC decode** (plus H.264/HEVC
+  encode). So what blocks hardware decode is Chromium policy (VA-API off by
+  default on Linux since v91), not this machine. Test
+  `--enable-features=VaapiVideoDecoder` alongside dropping `--disable-gpu`, since
+  dropping the flag alone restores compositing (the crash-risk part) while leaving
+  decode in software, which is the worst of both.
+
+  **Extra acceptance test, and possibly a win the user actively wants:** MapQuest
+  and Here WeGo both refuse to load in Vivaldi, failing with a **WebGL** error,
+  while Google Maps works. The user suspects the flags rather than Vivaldi, and
+  that is very likely right: with `--disable-gpu` in force, WebGL falls back to
+  SwiftShader software rendering and sites that probe for real WebGL reject it.
+  `--enable-webgl` is already passed and does not cure this, because it only
+  re-enables the API, not hardware backing. So load both sites as part of the test: if
+  they come up, the flag change also ends having to switch to Ungoogled for
+  directions.
 
   **The two flags have different histories, and neither one fixed the video
   freeze.** `--disable-gpu-compositing --enable-webgl` came 2025-08-20 for a
@@ -305,8 +356,23 @@ skill scans this file on load and surfaces due/pending items.
   6.8.0-100-generic. Kernel work must stay on the generic/hwe lineage (6.8.0-138
   is available) and must not leave the box booting the oem one. Avalir has the
   same two-lineage mess. Installing `needrestart` (absent on both) would make the
-  library tier much easier to judge. _(added 2026-09-09 while doing the vim CVE
-  upgrade; curated batch completed the same day)_
+  library tier much easier to judge.
+  **NEW 2026-09-21, and arguably the sharpest item here: `google-chrome-stable`
+  is installed at 128.0.6613.84 and its repo is BROKEN, so it has been getting no
+  updates at all.** `apt update` fails on
+  `https://dl.google.com/linux/chrome/deb stable InRelease` with `NO_PUBKEY
+  FD533C07C264648F` (repo defined in `/etc/apt/sources.list.d/google-chrome.list`).
+  Chrome 128 dates from roughly Aug 2024, and because that index never refreshes
+  the package **does not appear in the upgradable count at all**, so no amount of
+  `apt upgrade` would have caught it. **Decide which way:** re-import Google's
+  signing key so it updates, or **purge it**, which is probably right since
+  browsing happens in Vivaldi and ungoogled-chromium and Chrome looks to be here
+  only as an OR-alternative satisfying `libreoffice-help` rdeps.
+  Also refreshed while checking: Haven is now **771 upgradable** (760 on
+  2026-09-09), and `ungoogled-chromium` is actually at **146.0.7680.164**, not the
+  145 recorded in the separate upgrade item.
+  _(added 2026-09-09 while doing the vim CVE upgrade; curated batch completed the
+  same day; Chrome repo breakage found 2026-09-21)_
 
 - **anytime (ONGOING, recurring)**: **Haven's intermittent screen blinking, now
   escalating to full blanks.** Started 2026-09-08, recurring through
