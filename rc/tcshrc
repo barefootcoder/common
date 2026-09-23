@@ -403,6 +403,17 @@ if ( -e ~/.tcshrc.local ) then
 endif
 source ~/bin/tcshrc-DEBUG "back from .tcshrc.local"
 
+# CE uses Data::Printer 0.x, so switch the config
+# (`realpath` trick from archer-boot's `contains`)
+# must follow .tcshrc.local: some machines set $CEROOT there
+if ( $?CEROOT ) then
+	set _p=(`realpath -m $CEROOT $cwd`)
+	if ( "$_p[2]"/ =~ "$_p[1]"/* ) then
+		setenv DATAPRINTERRC ~/common/conf/dataprinter-0.x
+	endif
+	unset _p
+endif
+
 # Heroscapers stuff
 alias hsreply 'vimS hsreply'
 

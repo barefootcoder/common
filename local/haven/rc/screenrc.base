@@ -1,0 +1,47 @@
+bind ^_ source .screenrc.search
+bind ^v source .screenrc.vctools
+bind  T exec screen-testwin-switch -S
+bind ^t exec screen-testwin-switch
+
+screen -t base
+screen -t man
+	stuff "man screen\015"
+screen -t top topall
+screen -t root sudo su -
+screen -t launch
+screen -t copy
+screen -t notes
+	number 9
+	stuff "vims notes\015"
+screen -t common
+	source .screenrc.vctools
+	stuff "vcd common\015"
+screen -t mon
+screen -t lib
+	source .screenrc.vctools
+	stuff "vcd leadpipe\015"
+screen -t ltest
+	source .screenrc.vctools
+	stuff "vcd leadpipe\015"
+screen -t mixes
+	stuff "vims mixes\015"
+screen -t mtest
+	stuff "cd /export/music\015"
+	stuff "source etc/musicsh\015"
+screen -t blog
+	stuff "cd docs/blog\015"
+	stuff "vims blog\015"
+screen -t heroscapers
+	stuff "cd rpg/Heroscape/glasq\015"
+screen -t rpg
+	stuff "cd rpg/campaigns\015"
+screen -t nas
+    stuff "ssh nakama\015"
+screen -t zadash
+	stuff "ssh zadash\015"
+screen -t ai-common
+	stuff "vcd common\015"
+	source .screenrc.claudewin
+screen -t ai-nas
+	stuff "vcd common\015"
+	source .screenrc.claudewin

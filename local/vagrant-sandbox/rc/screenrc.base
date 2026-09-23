@@ -1,0 +1,47 @@
+bind ^_ source .screenrc.search
+bind ^v source .screenrc.vctools
+bind ^t select cetest
+
+screen -t base
+screen -t man
+	stuff "man screen\015"
+screen -t top top
+screen -t root sudo su -
+screen -t launch
+screen -t copy
+screen -t common
+	stuff "vcd ~/common\015"
+screen -t st
+	stuff "vcd CE\015"
+	stuff "st\015"
+screen -t aboot
+	stuff "vcd archer-boot\015"
+	stuff "st\015"
+screen -t proj
+	stuff "vcd CE\015"
+screen -t cheops
+	stuff "vcd cheops\015"
+screen -t sandbox
+screen -t sql
+	stuff "vcd CE\015"
+	stuff "db -lv\015"
+screen -t cetest
+	stuff "vcd CE\015"
+screen -t monitor
+	stuff "vcd CE\015"
+screen -t push
+	stuff "vcd CE\015"
+screen -t tail1
+	stuff "vcd CE\015"
+	stuff "ssh-sock-reset ; make tail-error-prod\015"
+screen -t tail2
+	stuff "vcd CE\015"
+	stuff "ssh-sock-reset ; make tail-queue-worker-error-prod\015"
+screen -t ai-ce
+	stuff "vcd CE\015"
+screen -t ai-aboot
+	stuff "vcd archer-boot\015"
+screen -t ai-cheops
+	stuff "vcd cheops\015"
+screen -t ai-common
+	stuff "vcd ~/common\015"
