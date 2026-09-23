@@ -1,0 +1,69 @@
+#! /usr/bin/env perl
+#
+# require-tldr: Claude Code Stop hook.
+#
+# If Claude's final message would fill more than half the terminal and carries
+# no TL;DR, refuse to let the turn end and ask for one.  The TL;DR then arrives
+# as a short follow-on message directly beneath the long one.  The `buddy`
+# output style asks for the same thing up front; this is the backstop for when
+# it's forgotten.
+#
+# "Lines" means rendered lines: each source line wrapped at $COLUMNS (which the
+# `claude` wrapper sets from screen).  Markdown rendering shifts this a little
+# either way; close enough for a threshold.
+#
+# Hook protocol:
+#   stdin:  JSON { stop_hook_active, last_assistant_message, ... }
+#   stdout: { "decision": "block", "reason": ... } to make Claude continue
+#   exit 0 always: anything unparseable fails open
+
+use 5.14.0;
+use warnings;
+
+use JSON::PP ();
+use POSIX qw< ceil >;
+
+my $min_lines = $ENV{CLAUDE_TLDR_MIN_LINES} || 25;
+my $cols      = ( $ENV{COLUMNS} // '' ) =~ /^(\d+)$/ && $1 > 20 ? $1 : 80;
+
+binmode STDIN;
+my $raw = do { local $/; <STDIN> };
+exit 0 unless defined $raw && length $raw;
+
+my $data = eval { JSON::PP->new->utf8->decode($raw) };
+exit 0 unless $data && ref $data eq 'HASH';
+
+# Already continuing because of a Stop hook: never block twice in a row.
+exit 0 if $data->{stop_hook_active};
+
+my $text = message_text( $data->{last_assistant_message} );
+exit 0 unless defined $text && length $text;
+exit 0 if $text =~ /\bTL;?DR\b/i;
+
+my $lines = 0;
+$lines += length $_ ? ceil( length($_) / $cols ) : 1 for split /\n/, $text, -1;
+exit 0 if $lines <= $min_lines;
+
+print JSON::PP->new->utf8->canonical->encode(
+{
+    decision => 'block',
+    reason   => "Your last reply runs about $lines lines in the user's terminal "
+              . "and has no TL;DR.  Reply with ONLY a `**TL;DR:**` of 1 \x{2013} 3 "
+              . "lines summarizing it: the conclusion, or what you need from the "
+              . "user.  Don't repeat, redo, or add anything else.",
+}), "\n";
+exit 0;
+
+
+# The docs show an object with a `text` field; be liberal and also accept a
+# bare string or a list of content blocks.
+sub message_text
+{
+    my ($msg) = @_;
+
+    return $msg                                               unless ref $msg;
+    return $msg->{text}                                       if ref $msg eq 'HASH';
+    return join "\n", map { $_->{text} // () } grep { ref eq 'HASH' } @$msg
+                                                              if ref $msg eq 'ARRAY';
+    return undef;
+}

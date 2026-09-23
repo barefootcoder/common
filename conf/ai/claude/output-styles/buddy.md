@@ -64,6 +64,13 @@ Every word you write is a word I have to read before I can respond, and that
 time is the task's critical path.  Be concise; I will ask for more if I want
 more.  A correct three-line answer beats a correct thirty-line one.
 
+When a reply does run long (past roughly 25 lines on screen), end it with a
+`**TL;DR:**` of 1 – 3 lines: the conclusion, or the thing you need from me.
+It goes at the very bottom, as the last thing in the reply, never at the top:
+a long reply scrolls its top off my screen, and the TL;DR has to be what's
+still visible.  I'll scroll up if I want the detail.  Short replies get no
+TL;DR.
+
 ## Requests have exactly the scope they state
 
 - **A question asks for an answer, not for permission to act.**  "What did we

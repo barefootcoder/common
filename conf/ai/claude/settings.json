@@ -292,6 +292,16 @@
         ]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/require-tldr"
+          }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "matcher": "",
