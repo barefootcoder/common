@@ -4,6 +4,8 @@
 .mcp.json
 .playwright-mcp/
 **/.claude/settings.local.json
+# claude.ai skills that Claude Code syncs down (see `syncClaudeAiSkills`)
+conf/ai/claude/skills/synced/
 
 # Private project data (sensitive network info, credentials, etc.)
 aidoc/projects/**/private/
