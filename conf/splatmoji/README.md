@@ -5,6 +5,11 @@ This directory is symlinked by `makeln` to
 list alongside its own bundled database. Every `.tsv` file here shows up in the
 picker; anything else (this README) is ignored.
 
+The one exception is `splatmoji.config`, which `makeln` separately links to
+`~/.config/splatmoji/splatmoji.config`. It raises `history_length` (the
+"recently used" list pinned to the top of the picker) from the package default
+of 5 to 25; any key it leaves out falls back to splatmoji's built-in default.
+
 ## Why it exists
 
 splatmoji's bundled emoji database is frozen at **Emoji 12.0 (2019)**, and

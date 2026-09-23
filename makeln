@@ -270,6 +270,8 @@ then
 	then
 		[[ -d ~/.local/share/splatmoji/data ]] || mkdir -p ~/.local/share/splatmoji/data
 		make_smart_dirlink $splatmoji_src $HOME/.local/share/splatmoji/data/custom
+		[[ -d ~/.config/splatmoji ]] || mkdir -p ~/.config/splatmoji
+		make_link $splatmoji_src/splatmoji.config $HOME/.config/splatmoji/splatmoji.config
 	fi
 fi
 

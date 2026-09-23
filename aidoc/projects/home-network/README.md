@@ -1287,6 +1287,13 @@ annotation data.
 `~/.local/share/splatmoji/data/custom`, so the file is committed once and both
 boxes get it through Syncthing. Verified live on both 2026-08-09.
 
+**Recently-used list length** is `history_length` in
+`conf/splatmoji/splatmoji.config`, which `makeln` links to
+`~/.config/splatmoji/splatmoji.config` (the first place splatmoji looks, ahead of
+`/etc/xdg/splatmoji/splatmoji.config`). Raised from the package default of **5**
+to **25** on 2026-09-23; the history itself lives in
+`~/.local/state/splatmoji/history`.
+
 **Two traps worth remembering:**
 - **A `.tsv` directly in `~/.local/share/splatmoji/data/` is silently ignored.**
   `/usr/bin/splatmoji` globs that directory as `data/**/*.tsv` but sets only
