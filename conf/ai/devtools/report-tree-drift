@@ -1,6 +1,6 @@
 #! /usr/bin/env perl
 #
-# report-tree-drift: Claude Code UserPromptSubmit / SessionStart hook.
+# report-tree-drift: Claude Code UserPromptSubmit / SessionStart / Stop hook.
 #
 # Tells the agent what moved in the git working tree between one of its turns
 # and the next, so a shifted tree arrives as a briefing instead of a surprise.
@@ -30,6 +30,8 @@
 #   stdout: JSON { hookSpecificOutput: { hookEventName, additionalContext } }
 #           printed only when something actually changed, so an unchanged tree
 #           costs no context.
+#   Stop:   silently re-takes the baseline, so the agent's own edits and commits
+#           during its turn are never reported back to it as someone else's.
 #   exit 0: always.  This hook is advisory; it must never be why a prompt fails.
 
 use 5.14.0;
@@ -71,7 +73,13 @@ chdir $cwd or exit 0;
 my $repo = git_line(qw< rev-parse --show-toplevel >);
 exit 0 unless defined $repo && length $repo;          # not a git repo: nothing to say
 
-my $now  = read_state();
+my $now = read_state();
+if ( $event eq 'Stop' )
+{
+    save_snapshot($repo, $session, $now);
+    exit 0;
+}
+
 my $then = load_snapshot($repo, $session);
 save_snapshot($repo, $session, $now);
 prune_old_state();

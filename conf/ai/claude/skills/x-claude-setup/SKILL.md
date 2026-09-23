@@ -77,6 +77,9 @@ Claude Code runs inside GNU screen sessions. This causes known issues:
 | `PostToolUse` | `claude-code-clear-notification` | Clears marker after tool execution |
 | `PreToolUse` | `block-spaced-emdash` | Blocks a `Write`/`Edit` whose content space-pads an em-dash glyph (U+2014) and feeds the fix back to the agent, enforcing the global `CLAUDE.md` writing-style rule |
 | `Stop` | `require-tldr` | If the final reply wraps to more than 25 lines at `$COLUMNS` with no TL;DR, blocks the stop so Claude appends one as a follow-on message; backstops the same rule in the `buddy` output style |
+| `PreToolUse` | `block-unsafe-inplace` | Blocks a `Bash` command that runs `perl -i` / `sed -i` with no backup suffix, enforcing the global `CLAUDE.md` in-place-edit rule |
+| `UserPromptSubmit`, `SessionStart` (resume) | `report-tree-drift` | Briefs the agent on what moved in the git tree since its last turn (HEAD, branch, stash, dirty files), and warns off `git gc` when HEAD names a not-yet-synced object |
+| `Stop` | `report-tree-drift` | Silently re-takes that baseline, so the agent's own edits aren't reported back to it as someone else's |
 
 **Available but not yet wired**: a second `PreToolUse` hook, `approve-safe-bash`—a Perl script that auto-approves compound Bash commands (pipes, `&&`, `||`) when all segments are read-only. See `conf/ai/devtools/approve-safe-bash` and `aidoc/summary:approve-safe-bash-hook.md`.
 
@@ -121,10 +124,12 @@ Custom bash script (`statusline-command.sh`) that parses the transcript to show:
 |--------|---------|
 | `approve-safe-bash` | PreToolUse hook: auto-approves read-only compound commands |
 | `block-spaced-emdash` | PreToolUse hook: blocks a `Write`/`Edit` that space-pads an em-dash glyph (U+2014) |
+| `block-unsafe-inplace` | PreToolUse hook: blocks `perl -i` / `sed -i` without a backup suffix |
 | `check-dir-age` | Checks age of a directory (for staleness detection) |
 | `claude-code-set-notification` | Notification hook: writes attention-needed marker |
 | `claude-code-clear-notification` | Clears notification marker |
 | `repo-last-pulled` | Reports when a repo was last pulled |
+| `report-tree-drift` | UserPromptSubmit/SessionStart/Stop hook: reports git-tree changes made outside the agent's own turn |
 | `require-tldr` | Stop hook: demands a TL;DR after a long reply that lacks one (threshold: `CLAUDE_TLDR_MIN_LINES`, default 25) |
 | `syncthing-rescan` | Forces a Syncthing folder rescan; wraps `POST /rest/db/scan` so it dodges the `curl -X POST` deny rule |
 

@@ -298,6 +298,10 @@
           {
             "type": "command",
             "command": "~/common/conf/ai/devtools/require-tldr"
+          },
+          {
+            "type": "command",
+            "command": "~/common/conf/ai/devtools/report-tree-drift"
           }
         ]
       }
