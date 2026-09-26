@@ -869,6 +869,23 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **Phone SSH (ConnectBot) to Avalir failed, and toggling Tailscale on the phone
+  fixed it (2026-09-25):** the ConnectBot entry is `buddy@<avalir-tailscale-ip>:8822`
+  (Avalir's Tailscale IP). It failed with `connect failed: ECONNABORTED
+  (Software caused connection abort)` from source `/::`. That is Android
+  aborting the socket locally: Avalir's sshd and UFW logged nothing from the
+  phone, while `tailscale ping pixel-4a` answered from Haven and Avalir, direct
+  via `<pixel-lan-ip>`. Only that one peer was affected: the phone reached Haven
+  over Tailscale (`<haven-tailscale-ip>:8822`) at the same moment. Likely stale
+  per-peer state in the phone's Tailscale (consistent, not proven).
+  **Next time, try the Tailscale toggle first.** LAN fallback: `<avalir-lan-ip>:8822`
+  while on Karass (the home WiFi).
+  - **Trap: "password rejected" on a hand-typed ConnectBot entry was really a bad
+    username.** sshd logged `Invalid user buddy  from ...` (note the double
+    space): the keyboard had appended a trailing space to `buddy`. Check sshd's
+    log for `Invalid user` before suspecting the password. Password auth itself
+    is enabled on both boxes (`PasswordAuthentication yes`).
+
 - **KDE Connect clipboard sharing now works Avalir <-> Haven; the blocker was
   Avalir's firewall (2026-09-09):** Avalir showed **no devices at all** while
   Haven had worked with the phone for ages. `kdeconnectd` was healthy on both
