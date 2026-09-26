@@ -15,6 +15,7 @@ fi
 model_id=$(echo "$input" | jq -r '.model.id // "unknown"')
 model_display=$(echo "$input" | jq -r '.model.display_name // "Claude AI"')
 current_dir=$(echo "$input" | jq -r '.workspace.current_dir // ""')
+project_dir=$(echo "$input" | jq -r '.workspace.project_dir // ""')
 context_window_size=$(echo "$input" | jq -r '.context_window.context_window_size // 0')
 session_name=$(echo "$input" | jq -r '.session_name // ""')
 session_id=$(echo "$input" | jq -r '.session_id // ""')
@@ -35,9 +36,11 @@ if [ -f "$settings_file" ]; then
     sandbox_enabled=$(jq -r '.sandbox.enabled // "false"' "$settings_file" 2>/dev/null)
 fi
 
-# Get project name from current directory
-if [ -n "$current_dir" ]; then
-    project_name=$(basename "$current_dir")
+# Not current_dir: that follows every `cd` the session makes (e.g. into some
+# skill's scripts/ dir), so the label would drift away from the project.
+label_dir="${project_dir:-$current_dir}"
+if [ -n "$label_dir" ]; then
+    project_name=$(basename "$label_dir")
 else
     project_name=$(basename "$(pwd)")
 fi
@@ -84,41 +87,31 @@ else                              free_color="\e[32m"        # green: healthy
 fi
 free_display="${free_color}${context_free}% free\e[0m"
 
-# Set cost warning and model display based on actual model ID
-case "$model_id" in
-    *"opus-4"*|*"opusplan"*|*"claude-4-opus"*)
-        cost_warning="\e[1;31mEXPENSIVE\e[0m"
-        # Derive the minor version (e.g. 4-8 -> 4.8) from the model id when present
-        if [[ "$model_id" =~ opus-4-([0-9]+) ]]; then
-            model_short="Opus 4.${BASH_REMATCH[1]}"
-        else
-            model_short="Opus 4"
-        fi
-        # Mark the 1M context window variant
-        [ "$context_window_size" = "1000000" ] && model_short="$model_short (1M)"
-        ;;
-    *"sonnet-4"*|*"claude-sonnet-4"*)
-        cost_warning="\e[1;36mMEDIUM\e[0m"
-        if [[ "$model_id" =~ sonnet-4-([0-9]+) ]]; then
-            model_short="Sonnet 4.${BASH_REMATCH[1]}"
-        else
-            model_short="Sonnet 4"
-        fi
-        [ "$context_window_size" = "1000000" ] && model_short="$model_short (1M)"
-        ;;
-    *"sonnet"*|*"claude-3-5-sonnet"*)
-        cost_warning="\e[1;31mMODERATE\e[0m"
-        model_short="Sonnet 3.5"
-        ;;
-    *"haiku"*)
-        cost_warning="\e[1;32mCHEAP\e[0m"
-        model_short="Haiku"
-        ;;
-    *)
-        cost_warning="\e[1;31mUNKNOWN\e[0m"
-        model_short="$model_display"
-        ;;
+# Family and version come from the id (opus-5-5 -> Opus 5.5).  Numbers are
+# capped at 2 digits so a date suffix (haiku-4-5-20251001) isn't read as one.
+model_family=""
+model_version=""
+if [[ "$model_id" =~ (fable|mythos|opus|sonnet|haiku)-([0-9]{1,2})(-([0-9]{1,2}))?([^0-9]|$) ]]; then
+    model_family=${BASH_REMATCH[1]}
+    model_version="${BASH_REMATCH[2]}${BASH_REMATCH[4]:+.${BASH_REMATCH[4]}}"
+elif [[ "$model_id" =~ (fable|mythos|opus|sonnet|haiku) ]]; then
+    model_family=${BASH_REMATCH[1]}                 # e.g. opusplan
+fi
+
+case "$model_family" in
+    fable|mythos) cost_warning="\e[1;97;41mPREMIUM\e[0m" ;;
+    opus)         cost_warning="\e[1;31mEXPENSIVE\e[0m"  ;;
+    sonnet)       cost_warning="\e[1;36mMEDIUM\e[0m"     ;;
+    haiku)        cost_warning="\e[1;32mCHEAP\e[0m"      ;;
+    *)            cost_warning="\e[1;31mUNKNOWN\e[0m"    ;;
 esac
+
+if [ -n "$model_family" ]; then
+    model_short="${model_family^}${model_version:+ $model_version}"
+    [ "$context_window_size" = "1000000" ] && model_short="$model_short (1M)"
+else
+    model_short="$model_display"
+fi
 
 # Add sandbox indicator if enabled
 sandbox_indicator=""
