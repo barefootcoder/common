@@ -1,0 +1,81 @@
+#! /usr/bin/env perl
+#
+# pre-commit: refuse to commit a newly added IPv4 address.
+#
+# This repo is pushed to a public GitHub repo, and once an address is in a
+# commit, getting it back out means rewriting history.  So any IP on an added
+# line must either be on the allowlist (conf/git-hooks/ip-allowlist) or be
+# redacted to a named placeholder such as `<haven-lan-ip>`.
+#
+# Only added lines are checked, so addresses already in the tree never block.
+# Version strings that happen to look like addresses (`7.0.0.15`) will: add the
+# exact string to the allowlist, or commit with --no-verify if the user says so.
+#
+# Enabled repo-wide by `git config core.hooksPath conf/git-hooks` (.git/config
+# is Syncthing-replicated, so that one setting covers every host).
+
+use 5.14.0;
+use warnings;
+
+my $ALLOWLIST = 'conf/git-hooks/ip-allowlist';
+
+my %allowed;
+if ( open my $fh, '<', $ALLOWLIST )
+{
+	while (<$fh>)
+	{
+		s/#.*//;
+		$allowed{$_} = 1 foreach split ' ';
+	}
+}
+
+my $ip = qr/ (?<! [\d.] ) ( (?: \d{1,3} \. ){3} \d{1,3} ) (?! \d | \.\d ) /x;
+
+my (@hits, $file, $lineno);
+open my $diff, '-|', qw< git diff --cached --no-color --no-ext-diff -U0 >
+		or die "pre-commit: cannot run git diff: $!\n";
+while (<$diff>)
+{
+	if ( m{^\+\+\+ (?:b/(.*)|/dev/null)$} )
+	{
+		$file = $1;
+		next;
+	}
+	if ( /^@@ -\S+ \+(\d+)/ )
+	{
+		$lineno = $1;
+		next;
+	}
+	next unless defined $file and $file ne $ALLOWLIST;
+	next if /^---/;
+	next unless s/^\+//;
+
+	while ( /$ip/g )
+	{
+		my $addr = $1;
+		next if $allowed{$addr};
+		next if grep { $_ > 255 } split /\./, $addr;
+		my $before = substr($_, 0, $-[1]);
+		next if $before =~ /(?: \bv | \bversion \s* | \bver\.? \s* )$/xi;
+		chomp(my $text = $_);
+		$text = substr($text, 0, 97) . '...' if length $text > 100;
+		push @hits, "  $file:$lineno: $addr\n      $text\n";
+	}
+	++$lineno;
+}
+close $diff;
+
+exit 0 unless @hits;
+
+print STDERR <<"MSG", @hits, <<'TAIL';
+pre-commit: refusing to commit IP addresses.  This repo is public, and a
+committed address can only be removed by rewriting history.
+
+MSG
+
+Replace each one with a named placeholder (e.g. `<haven-lan-ip>`,
+`<home-wan-ip>`).  If it is genuinely public-safe (a protocol constant, a
+factory default, or a version string that merely looks like an address), add
+the exact string to conf/git-hooks/ip-allowlist.
+TAIL
+exit 1;

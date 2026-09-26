@@ -76,7 +76,7 @@ After switching to Tailscale direct SSH, connections are much more stable than S
 
 ### Failure Mode 1: Keepalive Timeout
 ```
-Timeout, server 100.119.161.9 not responding.
+Timeout, server <quin-tailscale-ip> not responding.
 ```
 - Observed twice: after ~4.7 days (Feb 9 → Feb 14, 8:16 AM) and after ~4.5 hours (Feb 15, 4:49 AM → 9:17 AM)
 - Both occurred in **early morning hours**, possibly correlating with Tailscale relay maintenance or rotation

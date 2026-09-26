@@ -117,7 +117,11 @@ infrastructure.
 Sort everything into two buckets and keep them clearly separate:
 
 - **Hard blocks** (do not push): live secrets, API tokens, private keys,
-  passphrases, database credentials, a tracked credentials file.
+  passphrases, database credentials, a tracked credentials file, and any IP
+  address not listed in `conf/git-hooks/ip-allowlist` (LAN, Tailscale, WAN, or
+  third-party alike; the fix is a named placeholder such as `<haven-lan-ip>`).
+  The `pre-commit` hook should have stopped these already, so one reaching the
+  audit means someone committed with `--no-verify` or the hook is not enabled.
 - **FYI / your judgment** (does not block): internal hostnames, employer URLs,
   infra/project codenames, personal machine names, vendor Atlassian domains.
   Because the repo is public these are always worth listing so the user can

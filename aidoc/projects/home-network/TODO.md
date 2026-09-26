@@ -1986,9 +1986,9 @@ skill scans this file on load and surfaces due/pending items.
   replicates the backup-share copies across the mesh. _(added 2026-05-26 during
   Avalir Vivaldi 7.9 upgrade, completed 2026-06-03 during Vivaldi tab-stacking session)_
 
-- ~~2026-05-25~~ — Remove stale `google-pixel-4a` node (100.98.252.81) from
+- ~~2026-05-25~~ — Remove stale `google-pixel-4a` node (<old-pixel-tailscale-ip>) from
   Tailscale admin console. Old phone was replaced 2026-05-25; new phone is
-  `pixel-4a` at 100.76.67.17. _(added 2026-05-25 during phone replacement
+  `pixel-4a` at <pixel-tailscale-ip>. _(added 2026-05-25 during phone replacement
   session, completed 2026-05-25)_
 
 - ~~2026-05-25~~ — Test the spare AC adapter at the office (originally framed
