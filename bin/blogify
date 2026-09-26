@@ -175,8 +175,11 @@ $footnote_style = '1' if s/\^\^/^^/g > 3;								# switch to numbers if a lot of
 		s{\[\*\]}{\cL}g;															# tuck these away so they don't get
 	}																				# confused with boldface
 	s{(?<!\\)${front_boundary}__(.+?)(?<!\\)__$back_boundary}{$1 . fmt(underline => $2)}seg; # underlined
-	s{${front_boundary}_(\w+)_(?=\w)}{$1 . fmt(italic => $2)}seg;					# partial word italics (front)
-	s{(\w)_(\w+)_$back_boundary}{$1 . fmt(italic => $2)}seg;						# partial word italics (rear)
+	# remember: italics might indicate a title, and titles can include spaces and quotes
+	# but also remember: quotes were replaced with HTML entities above
+	my $italics_text = qr/[\w&; ]+/;
+	s{${front_boundary}_($italics_text)_(?=\w)}{$1 . fmt(italic => $2)}seg;			# partial word italics (front)
+	s{(\w)_($italics_text)_$back_boundary}{$1 . fmt(italic => $2)}seg;				# partial word italics (rear)
 	s{(?<!\\)${front_boundary}_(.+?)(?<!\\)_$back_boundary}{$1 . fmt(italic => $2)}seg;	# italics
 	s{(?<!\\)$front_boundary\*(.+?)\*$back_boundary}{$1 . fmt(bold => $2)}seg;		# bold
 	s{(?<!-)$front_boundary-(\S.*?)-$back_boundary(?!-)}{$1 . fmt(strike => $2)}eg;	# strikethrough
