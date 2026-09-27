@@ -34,6 +34,8 @@ nmap Y y$
 map g G
 " but remove unused gx mapping, because it causes a delay when you hit g
 let loaded_netrwPlugin = 1
+" (vim 9.1+ moved gx to openPlugin.vim)
+let g:nogx = 1
 " make [[ et al work for Perl-style curly brace placement (according to vim help)
 " this doesn't really work worth a crap
 "map [[ ?{<CR>w99[{

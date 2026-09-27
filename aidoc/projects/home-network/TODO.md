@@ -1259,8 +1259,21 @@ skill scans this file on load and surfaces due/pending items.
   a new folder definition on the receiving side and a per-device "send only"
   config on the phone. _(added 2026-05-25 during phone replacement session)_
 
-- **2026-09-22**: Vim control-key-map heisenbug, CHECK whether the vim 9.2 trial
-  held. APPLIED 2026-07-31 (Avalir only, timer only): the vim 9.2.0881 AppImage
+- **2026-10-04**: Vim control-key-map heisenbug: **declare it cured and remove the
+  instrumentation** if the Avalir timer is still clean (that date is where
+  cumulative clean exposure reaches p<0.05). **WIDENED 2026-09-27** at the user's
+  call (~58 clean days, ~7% coincidence): extracted 9.2.0881 staged at
+  `~/local/vim/current` on BOTH boxes, `/usr/local/bin/vim` symlinked to its
+  `AppRun` on both (user-run 16:14), `timer` alias back to plain `vi`,
+  `rc/vim-vroom` got `g:nogx`. **Regression 16:22 – 16:30, fixed:** the AppImage
+  skipped Debian's `/etc/vim/vimrc`, so plain vims ran `compatible` and ignored
+  every Ctrl map; now symlinked into the 9.2 install on both boxes (redo on every
+  version bump), plus `g:nogx` in `rc/exrc`. Verified with real keystrokes in a pty.
+  A break in ANY vim started after 2026-09-27 16:30 is now meaningful:
+  next lever `set keyprotocol=` in `rc/exrc` + `rc/vim-timer`. Details: the
+  2026-09-27 section of `summary:vim-control-key-map-bug.md`.
+  **History of this item below.** Originally dated 2026-09-22 to CHECK whether the
+  vim 9.2 trial held. APPLIED 2026-07-31 (Avalir only, timer only): the vim 9.2.0881 AppImage
   lives at `~/local/vim/vim` and the `timer` alias in `rc/tcshrc` now invokes it
   explicitly instead of `vi`; `rc/vim-timer` gained `:let g:nogx = 1` to kill a
   9.2 `gx`-vs-`g` mapping-prefix regression. Everything else on both boxes is
@@ -1280,8 +1293,9 @@ skill scans this file on load and surfaces due/pending items.
   capture will also finally tell us whether 9.x still flips the flag on an
   unsolicited sequence.
   **Caution when widening:** re-check the `gx` regression for every `-u` config
-  that maps bare `g` (`rc/vim-help`, `rc/vim-genhtml`, `rc/vim-vroom`); plain vims
-  escape it only because `~/.exrc` leaves vim in `&cp` mode.
+  that maps bare `g` (`rc/vim-help`, `rc/vim-genhtml`, `rc/vim-vroom`). (A former
+  claim here that plain vims escape it via `&cp` was wrong; `rc/exrc` now sets
+  `g:nogx` too.)
   Background, and two escalation paths that are CLOSED so don't re-walk them:
   (a) the `t_TI`/`t_TE` active-disable in `rc/vim-timer` is **inert** -- it was
   confirmed live in the running process, but GNU screen silently **drops**
@@ -1304,9 +1318,12 @@ skill scans this file on load and surfaces due/pending items.
   `TERM=xterm-256color`. Also do NOT grab `ppa:jonathonf/vim` -- its newest jammy
   build is 9.0.0749, i.e. *short* of the fix.
   STILL OPEN separately: Haven is entirely uncovered by this trial (still 8.2), and
-  a global setting there would go in `rc/exrc`, NOT a new `~/.vimrc` -- creating one
+  a global setting there would go in `rc/exrc`, NOT a new `~/.vimrc`—creating one
   would shadow and disable `~/.exrc`, which is what actually holds the global Ctrl
   maps (`<C-Y>`, `<C-P>`, the `<C-C><C-x>` family).
+  **CONFIRMED RECURRENCE on Haven, 2026-09-27**, in a plain (non-timer)
+  `vim-session election` (pid 326632, started Sep 20, ~7 days' uptime). Expected,
+  since Haven was still on 8.2, and it prompted the widening above.
   See `summary:vim-control-key-map-bug.md`: the 2026-07-19 section for the
   mechanism and the getchar()=20 correction, the 2026-07-31 sections for the
   workaround disproof, the costed routes, and what was deployed.

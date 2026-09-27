@@ -6,6 +6,8 @@ set tabstop=4			" standard for Barefoot files
 nmap Y y$
 " make g same as G
 map g G
+" vim 9.2's stock gx map would make g a prefix and stall
+let g:nogx = 1
 
 set exrc
 source ./.vimrc

@@ -221,15 +221,7 @@ if ( $?APACHE_LOG ) then
 endif
 # NB: -W keylog is temporary instrumentation for the control-key-map heisenbug
 # (see home-network aidoc summary:vim-control-key-map-bug.md). Remove when caught.
-# NB2: the explicit ~/local/vim/vim is the vim 9.2 AppImage, on trial from
-# 2026-07-31 as the actual FIX for that heisenbug (vim >= 9.0.0930 gained
-# 'keyprotocol', and term=screen matches none of its patterns, so no
-# modifyOtherKeys is ever negotiated).  Deliberately explicit and Avalir-only:
-# it bypasses `vi`/fe_vi (a pure pass-through for this file anyway) and leaves
-# every other vim on the distro 8.2, so a recurrence here still means something.
-# ~/local is host-local, so on any other box this alias will just not find it.
-# Revert = put `vi` back.
-alias timer "mkdir -p ~/local/log/vimkeys >& /dev/null ; cd ~/timer ; \cp -f ~/local/log/vimkeys/timer.keys ~/local/log/vimkeys/timer.keys.prev >& /dev/null ; ~/local/vim/vim -W ~/local/log/vimkeys/timer.keys -u ~/.vim-timer timer-new"
+alias timer "mkdir -p ~/local/log/vimkeys >& /dev/null ; cd ~/timer ; \cp -f ~/local/log/vimkeys/timer.keys ~/local/log/vimkeys/timer.keys.prev >& /dev/null ; vi -W ~/local/log/vimkeys/timer.keys -u ~/.vim-timer timer-new"
 alias lctime "history | tail -n2 | head -n1 | awk '{print "'$2'"}'"
 alias ferry "vi ~/docs/ferry"
 alias updreq "perl -e 'print time' > \!^/update-request"

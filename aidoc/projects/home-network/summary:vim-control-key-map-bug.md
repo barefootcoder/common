@@ -13,7 +13,10 @@ instead.) Both boxes run 8.2.3995, which predates that option entirely. **The 20
 terminal -- measured, not inferred. `apt upgrade` is also ruled out (jammy's vim
 is CVE-patches-only). Upgrading past 9.0.0930 is the only known cure; restart is
 the only in-the-moment fix.**
-**NOW ON TRIAL (from 2026-07-31 17:50):** a vim **9.2.0881 AppImage** at
+**WIDENED TO ALL VIMS, BOTH BOXES (2026-09-27):** every `vim`/`vi`/`$EDITOR`/
+`vimS`/`vim-session`/`timer` launch now gets 9.2.0881 via `/usr/local/bin/vim`; see
+the last section. Declare-cured verdict due 2026-10-04.
+**ON TRIAL (from 2026-07-31 17:50):** a vim **9.2.0881 AppImage** at
 `~/local/vim/vim`, wired in via the `timer` alias in `rc/tcshrc` -- deliberately
 **Avalir-only and timer-only**, with everything else left on distro 8.2 so a
 recurrence still carries information. Instrumentation stays installed. Verdict due
@@ -603,6 +606,7 @@ redirected so the real `timer-events.log` was not polluted):
 - The timer config loads with **zero errors**; every Ctrl map and the whole
   `TimerTrace` augroup come up intact.
 - `~/.exrc` still loads in plain 9.2 vims with `<C-Y>` -> `:files` live.
+  **WRONG (found 2026-09-27):** a false pass; see the 2026-09-27 regression section.
 - glibc 2.35 >= the image's 2.34; `libfuse2` present and `/dev/fuse` world-rw, so
   it runs natively with no extraction.
 
@@ -617,11 +621,11 @@ only the two `gx` maps and leaves `:Open`/`:Launch`/`:URLOpen` working.  Verifie
 after the change: `maparg('gx','n')` and `maparg('gx','x')` both empty, `g` still
 `G`, `:Open` still defined.  It is a **no-op on vim 8.2**, so the config stays
 usable with either binary.
-**Why plain vims escape this** (and why `rc/exrc` needs NO change yet):
-openPlugin.vim bails on `|| &cp`, and `~/.exrc` leaves vim in **compatible** mode,
-whereas `rc/vim-timer` line 1 is `:se nocompatible`.  Confirmed by measurement, not
-inference: `maparg('gx','n')` is `''` in a bare 9.2 vim but was
-`'<Plug>(open-word-under-cursor)'` under `-u ~/.vim-timer` before the fix.
+**CORRECTED 2026-09-27:** this paragraph used to say plain vims escape `gx` because
+`~/.exrc` leaves vim in compatible mode.  That was only true of the *AppImage*, which
+skips Debian's `/etc/vim/vimrc`; on distro 8.2, `debian.vim` sets `nocompatible`.
+Once the system vimrc was restored, plain vims got `gx` too, and `rc/exrc` now sets
+`g:nogx` as well.
 **So if this is ever widened to `fe_vi` or `/usr/local/bin`, re-check `gx`** for
 every `-u` config that maps `g` (`rc/vim-help`, `rc/vim-genhtml`, `rc/vim-vroom`)
 and add `g:nogx` where needed.
@@ -672,3 +676,84 @@ is evidence, and the residual doubt about whether 9.x still flips the flag on an
 *unsolicited* sequence stays open until then.  **Keep the instrumentation.**  If it
 does recur on 9.x, the next lever is `set keyprotocol=` in **`rc/exrc`** (global)
 plus **`rc/vim-timer`** (because `-u` skips exrc).
+
+## 2026-09-27: WIDENED to every vim on both boxes
+
+Trigger: the bug hit a plain `vim-session election` on **Haven** (never covered by
+the trial, still 8.2, ~7 days' uptime), while the Avalir timer on 9.2 was at
+**41 d 18 h** and ~58 days' cumulative clean exposure (no `broken-*` since
+2026-07-31). At the pre-trial rate of 1 break per 21.7 days that is a ~7%
+coincidence, ~1.5 sigma. The user chose to widen now rather than wait for the
+2026-10-04 p<0.05 mark: widening is cheap and reversible, and the 8.2 control group
+had just told us the one thing it could. "Declare cured" and removing the
+instrumentation stay gated on 2026-10-04.
+
+**Mechanism chosen: `/usr/local/bin/vim` -> `~/local/vim/current/AppRun`**, not a
+`$vim` variable in `fe_vi`. Today's break came through `vim-session`, which never
+touches `fe_vi`; `/usr/local/bin` precedes `/usr/bin` in `$PATH`, so one symlink
+covers `vi`, `$EDITOR`, `vimS` and `vim-session`.
+
+- **Extracted, not the raw AppImage** (`--appimage-extract` into
+  `~/local/vim/vim-9.2.0881`, `current` symlink to it): no squashfs mount per
+  launch, so `$EDITOR` starts instantly (measured ~9 ms).
+- **Point at `AppRun`, NOT at `usr/bin/vim`.** The bare binary falls back to its
+  compiled-in `/usr/share/vim`, i.e. the distro 8.2 runtime tree. `AppRun` sets
+  `VIMRUNTIME` from its own `readlink -f` location, which survives the symlink
+  chain. Its exporting `VIMRUNTIME` to children is not a new leak: stock 8.2 already
+  exports `VIM`/`VIMRUNTIME` to every `:!` child (measured).
+- **`gx` audit:** `rc/vim-help` and `rc/vim-genhtml` are `-s` keystroke scripts, not
+  `-u` configs, so they load `~/.exrc` and are covered by its `g:nogx`.
+  `rc/vim-vroom` maps `g` and is `-u`, so it gained its own `let g:nogx = 1` (no-op
+  on 8.2). `~/.vim-wikify` is a dangling symlink.
+- **Testing traps**, all hit this session: `vim -es` skips init files; `maparg()`
+  is a false pass whenever `cpoptions` contains `<` (see the regression section);
+  and `script -c "VAR=x cmd"` fails on Avalir, whose `$SHELL` is tcsh (use `env`).
+  The only trustworthy check is real keystrokes into a pty, as in the regression
+  section.
+
+**DONE 2026-09-27 16:14:** `/usr/local/bin/vim ->
+/home/buddy/local/vim/current/AppRun` on **both** boxes, and the `timer` alias in
+`rc/tcshrc` back to plain `vi`, so nothing references the mounted AppImage any more. Verified in a fresh tcsh on each box: `which vim` is `/usr/local/bin/vim`,
+`vim --version` says 9.2, and `vi` (via `fe_vi`) comes up as 9020881 (the "`<C-Y>`
+live" part of that check was a false pass: see below). Already-running vims stay 8.2
+(or, for the timer pid 21425, the mounted AppImage) until restarted.
+**To bump the version later**, on each box: extract the new image to
+`~/local/vim/vim-<ver>`, recreate the two Debian symlinks inside it (`usr/share/vim/vimrc
+-> /etc/vim/vimrc` and `usr/share/vim/vim9X/debian.vim ->
+/usr/share/vim/vim82/debian.vim`), and only then repoint `current`.  Skipping the
+symlinks brings back the regression below. The raw `Vim-v9.2.0881...AppImage` and the old
+`~/local/vim/vim` symlink are now unused, but keep them until the timer vim has been
+restarted: it is still running off that mount.
+Revert: `sudo rm /usr/local/bin/vim`; `/usr/bin/vim` (8.2) is always the fallback.
+
+### REGRESSION 2026-09-27 16:22, fixed 16:30: plain 9.2 vims ignored EVERY Ctrl map
+
+Minutes after the widening, a restarted `vims election` on Haven had no working
+`<C-x>` maps at all, and restarting did not help (the old bug always cleared on
+restart). **Cause: the AppImage never reads Debian's `/etc/vim/vimrc`.** Its system
+vimrc is `$VIM/vimrc` inside the image, which did not exist. On the distro 8.2 that
+file does `runtime! debian.vim`, which sets `nocompatible` (plus `syntax on`,
+`nomodeline`, `backspace=indent,eol,start`, `history=50`, `ruler`, `suffixes`).
+Without it, anything loading `~/.exrc` started in full vi-compatible mode, whose
+`cpoptions` contains `<`, so `:map <C-C> ...` bound the literal five characters
+`<C-C>`, not Ctrl-C. `-u` configs skip the system vimrc, which is why the timer trial
+never showed it.
+
+**Why the pre-rollout checks passed anyway:** with `<` in `cpoptions`, `maparg("<C-Y>")`
+also reads its argument literally, so it found the literal-string map and returned
+`:files<CR>`. And `cp=1` was accepted as normal because the old gx paragraph (now
+corrected) claimed plain vims had always run compatible.
+
+**Fix, both boxes:** `~/local/vim/current/usr/share/vim/vimrc -> /etc/vim/vimrc` and
+`.../vim92/debian.vim -> /usr/share/vim/vim82/debian.vim` (the distro vimrc finds it
+via `runtime!`, which searches only the 9.2 tree). Both files are byte-identical on
+Haven and Avalir. Plus `let g:nogx = 1` in `rc/exrc`, since plain vims running
+`nocompatible` now load the `gx` map. These are host-local and must be redone on
+each version bump (see "To bump the version later" above).
+
+**Verified by real keystrokes**, 8.2 vs 9.2 on both boxes: in a `script` pty under
+`TERM=screen`, open a file containing `5`, type `^P` (an `~/.exrc` map to `<C-A>`),
+then `^K` (a map from a `-S` session file) that writes out `getline(1)` and state.
+Both vims on both boxes gave identical results: `line1=6` (so both maps fired), `cp=0`,
+no `<` in `cpo`, `modeline=0`, `bs=indent,eol,start`, `ruler=1`, empty `gx`, `g` ->
+`G`. The harness was not kept; rebuild it from this description.
