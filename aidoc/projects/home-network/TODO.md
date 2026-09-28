@@ -5,6 +5,27 @@ skill scans this file on load and surfaces due/pending items.
 
 ## Outstanding
 
+- **2026-09-29**: **Decide whether to keep Haven's 25W PL2 cap, and how to make
+  it permanent.** Set by hand 2026-09-28 after the 2026-09-27 map-site crash
+  (README "Current Status"), on **both** RAPL interfaces:
+  `echo 25000000 | sudo tee /sys/class/powercap/{intel-rapl:0,intel-rapl-mmio:0}/constraint_1_power_limit_uw`.
+  A sysfs write, so **a reboot undoes it**. A detached change-only watcher
+  (also gone at reboot) logs all four PL1/PL2 values to
+  `~/local/log/rapl-watch.log`.
+  **Load-tested: it holds sustained load, with a ~100ms lag.** Two busy
+  threads settled at 25 – 27.5W; eight threads spiked to 34W in the first
+  100ms. So each sudden load step still overshoots briefly, but the 5 – 7 s
+  bursts behind the crash should be held to ~26W. That is judged from four
+  runs, not tested against a real map-site load. MSR 0x610 decodes as PL2
+  25.0W, enable=1, clamp=1, lock=0. Three checks: (1) the watcher log shows
+  neither PL2 reverted from 25W (thermald moved only MMIO PL1, 10 – 15W,
+  during the tests); (2) viv-mon's `pkg=` stays at ~27W or below since 00:48,
+  where a lone sample above is the expected overshoot but a run of them means
+  it is not holding; (3) the user has not found Haven sluggish, map-site loads
+  especially. Then persist it: a `termstart` line if nothing reverts it, a
+  periodic re-apply if something does.
+  _(added 2026-09-28 during the PL2 cap trial)_
+
 - **2026-10-03**: Buy and fit the Internet UPS's replacement battery, an **APC
   RBC17** (12V 9Ah sealed lead-acid, F2 terminals, user-replaceable). Until it
   is replaced the UPS is not really providing protection: a battery that fails
@@ -78,6 +99,12 @@ skill scans this file on load and surfaces due/pending items.
 - **2026-09-28 (user agreed to run this; PING HIM if it has not happened by then;
   do NOT run it unattended)**: Test whether Vivaldi still needs `--disable-gpu` on
   Haven, then likely drop it while KEEPING `--disable-gpu-compositing`.
+
+  **ON HOLD (2026-09-28): this test's acceptance step is what crashed Haven on
+  2026-09-27.** Here WeGo and MapQuest with real WebGL drove pkg power to 50W
+  and 42W, and the second was followed by a power-off (README "Current
+  Status"). Do not run it without a power mitigation in place, such as the
+  PL2 cap on trial in the 2026-09-29 item.
 
   **The hardware can absolutely do hardware video, which was verified 2026-09-21
   after installing `vainfo`:** Intel iHD driver 22.3.1, VA-API 1.14, 59
@@ -1165,8 +1192,10 @@ skill scans this file on load and surfaces due/pending items.
   `summary:vivaldi-7.9-upgrade-and-haven-instability.md`. _(added 2026-05-26
   during Avalir Vivaldi 7.9 upgrade)_
 
-- **2026-08-03** — Hardware intervention on Haven: battery replacement + CPU/GPU
-  repaste + visual capacitor inspection. Originally targeted May 24–25 weekend;
+- **2026-08-03**: Hardware intervention on Haven: battery replacement + CPU/GPU
+  repaste + visual capacitor inspection. **Still recurring:** another silent
+  power-off 2026-09-27, on a full battery, 7 s into loading a WebGL map site
+  (README "Current Status"). Originally targeted May 24–25 weekend;
   pushed out a week on 2026-05-25, then pushed out ~2 months on 2026-06-03 (user
   hasn't bought a replacement battery and won't for a while: the whole job is
   gated on acquiring the battery, so this date is a re-check, not a hard deadline).

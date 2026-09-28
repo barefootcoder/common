@@ -869,6 +869,32 @@ If user asks about EC2 sandbox sync:
 
 ## Current Status
 
+- **Haven crashed again (September 27 2026), full battery, loading WebGL map
+  sites in ungoogled-chromium:** silent power-off at 23:21:11 PDT (last
+  viv-mon line) after ~27 days up. From browser history against viv-mon:
+  Here WeGo, opened in ungoogled-chromium at 23:17:49 after failing in
+  Vivaldi, drove `pkg=` to **50.4W over ~6 s** and was survived; MapQuest,
+  opened there at **23:21:04**, burst to 42W and the log stops 7 s later.
+  Ungoogled-chromium has no `--disable-gpu` guard, so these sites get real
+  WebGL. Strong correlation, not deterministic: MapQuest loaded fine at 23:45
+  after the reboot. The battery was 100% and idle, which rules out the
+  bulk-charge (June 10) and depletion (Aug 31) legs. Mitigation under trial:
+  a 25W PL2 cap, see the dated item at the top of [TODO.md](TODO.md).
+  Findings along the way:
+  - **viv-mon's log survives a crash**: it appends, so the pre-crash data sits
+    right above the `=== Monitor PID=... started` line of the next boot.
+  - **The 400MHz GPU cap is set but leaks:** `gt_max`/`gt_boost` read 400,
+    yet `gfreq=` shows `act` at 600MHz in ~23% of active samples. Cause
+    unverified; GuC SLPC holding its efficient frequency is the obvious
+    suspect.
+  - **There are two RAPL interfaces**, `intel-rapl:0` (MSR) and
+    `intel-rapl-mmio:0`, and `summary:haven-rapl-cap-not-holding.md` looked
+    only at the MSR one. thermald `--adaptive` manages PL1 on the MMIO side
+    (10 – 15W live), so an MSR PL1 of 200W is not an exposure by itself.
+  - Expect Vivaldi's stuck-splash symptom after a crash like this one (see
+    "If Haven just crashed" #5): `vivaldi-media` was left at
+    `exit_type: CrashedOnlyOnce`.
+
 - **Phone SSH (ConnectBot) to Avalir failed, and toggling Tailscale on the phone
   fixed it (2026-09-25):** the ConnectBot entry is `buddy@<avalir-tailscale-ip>:8822`
   (Avalir's Tailscale IP). It failed with `connect failed: ECONNABORTED
