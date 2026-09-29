@@ -115,9 +115,6 @@ my %DESCRIPTIONS =
 							qr/Albertsons/i,
 							qr/Vons/i,
 							qr/Aldi/i,
-							qr/Costco Whse/i,
-							qr/Costco[. ]com/i,
-							qr/Costco by Insta(cart)?/i,
 							qr/Imperfect Foods/i,
 							qr/Pure Indian (Foods)?/i,
 							qr/Bennets_Honey_Farm/i,
@@ -139,6 +136,7 @@ my %DESCRIPTIONS =
 	Grooming		=>	[
 							qr/SuperCuts/i,
 							qr/Body Positive/i,
+							qr/Simi Institute (\(cosmetology school\))?/i,
 						],
 	Travel				=>	[
 							qr/chevron/i,
@@ -340,17 +338,18 @@ my %DESCRIPTIONS =
 							qr/TONY PS DOCKSIDE/i,
 						],
 	'HSA to be reimbursed' => [
+							qr/Pediatric Cardio/i,
 							qr/Lifespan/i,
 							qr/Simi Chiro/i,
 							qr/MDLive/i,
 							qr/Rula Health/i,
 							qr/Family Psych/i,
 							qr/Joyce Weckl/i,
-							qr/Mojgan Makhsoosi?/i,
 							qr/Scott Lindsay Johnson/i,
 							qr/HELLOWISP.COM/i,
 							qr/Carbon Health/i,
 							qr/Quest Diagnostics/i,
+							qr/Rolling Oaks Rad(iology)?/i,
 						],
 	
 );
@@ -390,8 +389,8 @@ my %WHAT_LOOKUP =
 	'UNDERWOOD FAMI'					=>	'Underwood Farms',
 	'SOL RESTAURANTS'					=>	'Sol (Work Team Lunch)',
 	'TONY PS DOCKSIDE'					=>	"Tony P's (Work Team Lunch)",
-	'DRIVETHRU'							=>	"DriveThruRPG []",
-	'ONEBOOKSHELFCOM'					=>	"DriveThruRPG []",
+	'DRIVETHRU'							=>	"DriveThruRPG [???]",
+	'ONEBOOKSHELFCOM'					=>	"DriveThruRPG [???]",
 	'Uverse Online'						=>	'DirecTv',
 	'AUTO CLUB SO CAL'					=>	'AAA (Roadside Assistance)',
 	'OFFICE DE'							=>	'Office Depot',
@@ -405,7 +404,6 @@ my %WHAT_LOOKUP =
 	'GOOGLE *GOOGLE',					=>	'Google Fi',
 	'GOOGLE *FI',						=>	'Google Fi',
 	'OTT* DROPOUT',						=>	'DropoutTV',
-	'Costco com'						=>	'Costco.com',
 	'ACH Withdrawal MOSAIC'				=>	'Mosaic (solar)',
 	'Bao Su a'							=>	'Bao Su a (Chinese food)',
 	'ABACUS CERTIFY'					=>	'Certify (expense reimbursement)',
@@ -513,7 +511,7 @@ foreach (@transactions)
 		when ( /^PAYPAL (INST XFER|TRANSFER|PURCHASE)/i or /IAT PAYPAL/i or /^PAYPAL$/i or /Withdrawal PAYPAL$/i )
 		{
 			$source = 'PayPal';
-			$what = 'PayPal []' if $what eq $descr;
+			$what = 'PayPal [???]' if $what eq $descr;
 		}
 		when ( /Amazon/i or /Amzn\b/i or /Prime Video/i or /Audible/i )
 		{
@@ -552,7 +550,7 @@ foreach (@transactions)
 					$what = /Audible/i ? 'Audible (subscription)' : 'Kindle book';
 				}
 			}
-			$what = 'Amazon []' if $what eq $descr;
+			$what = 'Amazon [???]' if $what eq $descr;
 		}
 		when ( /^Kindle/i )
 		{
@@ -561,19 +559,28 @@ foreach (@transactions)
 		}
 		when ( /^TARGET/i )
 		{
-			$what = 'Target []' if $what eq $descr;
+			$what = 'Target [???]' if $what eq $descr;
 		}
 		when ( /Wal-Mart/i or /WM SUPERCENTER/i or /WALMART EGIFT/i or /WALMART\.COM/i )
 		{
-			$what = 'Wal-Mart []' if $what eq $descr;
+			$what = 'Walmart [???]' if $what eq $descr;
+		}
+		when ( /Costco( Whse|[. ]com| by Insta(cart)?)/i )
+		{
+			$what = 'Costco [???]' if $what eq $descr;
+		}
+		when ( /\bIkea\b/i )
+		{
+			$what = 'Ikea [???]' if $what eq $descr;
+			$category = 'House';
 		}
 		when ( /MICHAELS/i )
 		{
-			$what = "Michael's []" if $what eq $descr;
+			$what = "Michael's [???]" if $what eq $descr;
 		}
 		when ( [ qr/99.CENTS/i, qr/DOLLAR TR/i, ] )
 		{
-			$what = 'Dollar Store []' if $what eq $descr;
+			$what = 'Dollar Store [???]' if $what eq $descr;
 		}
 
 		when ( /STUDIO MOVIE GR/ )
@@ -665,7 +672,7 @@ foreach (@transactions)
 						Nintendo				=>	'Perrin',
 						'Smoke & Vape'			=>	'Buddy',
 						'MP3VA.com'				=>	'Buddy',
-						'DriveThruRPG []'		=>	'Buddy',
+						'DriveThruRPG [???]'	=>	'Buddy',
 						'MCDM Prod'				=>	'Buddy',
 						BandCamp				=>	'Buddy',
 						Elderbrain				=>	'Buddy',
@@ -684,7 +691,7 @@ foreach (@transactions)
 	}
 
 	my $display = 1;
-	$display = 0 if $OPT{N} and ($category or $what =~ / \[\]/);
+	$display = 0 if $OPT{N} and ($category or $what =~ / \[(\?{3})?\]/);
 	if ($OPT{F})
 	{
 		$amount = -$amount if is_debit($amount);
