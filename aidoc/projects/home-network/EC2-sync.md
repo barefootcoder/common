@@ -12,7 +12,7 @@ this doc is the reference behind it.
 more than one at a time, and they are semi-public (other devs may have
 `sudo` there). Secrets must not land on a quin.
 
-## Current working setup (folder IDs verified live on quin, 2026-09-18)
+## Current working setup (folder IDs verified live on quin, 2026-09-18; archer-docs added 2026-09-30)
 
 | Folder ID | Label | Path on quin |
 |---|---|---|
@@ -21,6 +21,7 @@ more than one at a time, and they are semi-public (other devs may have
 | `workproj-ce` | repo-CE | `/var/local/CE-src` |
 | `workproj-cheops` | repo-cheops | `/var/local/cheops` |
 | `workproj-archer-boot` | repo-archer-boot | `/var/local/archer-boot` |
+| `workproj-archer-docs` | repo-archer-docs | `/var/local/archer-docs` |
 
 Syncthing on the quin binds **localhost only** (`127.0.0.1:8384`); the UI is
 reached from Avalir over an SSH tunnel on port 8388. No Syncthing password is

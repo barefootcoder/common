@@ -529,8 +529,9 @@ Between Avalir and quin:
 |------------|-------------|-----------|---------|
 | repo-common | ~/common | ~/common | Personal scripts and configs |
 | repo-CE | $CEROOT | /var/local/CE-src | Work project |
-| repo-archer-boot | ~/workproj/archer-boot | ~/workproj/archer-boot | Work tooling |
-| repo-cheops | ~/workproj/cheops | ~/workproj/cheops | Work project |
+| repo-archer-boot | ~/workproj/archer-boot | /var/local/archer-boot | Work tooling |
+| repo-cheops | ~/workproj/cheops | /var/local/cheops | Work project |
+| repo-archer-docs | ~/workproj/archer-docs | /var/local/archer-docs | Work docs |
 | work-ce | ~/work/ce | ~/work/ce | Work data |
 
 ## Typical Ownership Patterns

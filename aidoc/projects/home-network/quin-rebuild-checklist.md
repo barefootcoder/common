@@ -40,7 +40,18 @@ file with the new instance's details once it is up.
 
 - Install **v1.30.0 specifically**, not the latest, and **disable auto-upgrade**
   before it checks. The rest of the cluster is on v1.x and cannot talk to v2.
-- Accept the folder shares from Avalir.
+- Accept the folder shares from Avalir. There are six; IDs and quin paths are
+  in the [EC2-sync.md](EC2-sync.md) table: `proj-common`, `work-ce`,
+  `workproj-ce`, `workproj-cheops`, `workproj-archer-boot`,
+  `workproj-archer-docs`.
+- **Move provisioning's clone aside before accepting `workproj-archer-docs`**,
+  so Avalir's copy lands in an empty directory; two independent `.git/`s
+  conflict (e.g. `.git/index`). Likely true of `/var/local/CE-src` too
+  (untested).
+- `.stignore` never syncs, so create `*.sw?` in each work-repo folder on the
+  new quin. archer-docs hides `.stfolder`/`.stignore` from git via Avalir's
+  uncommitted `.git/info/exclude` (redo it if that clone is recreated);
+  cheops does so in its committed `.gitignore`.
 - **Set the rescan interval to 600 on `workproj-ce` and `proj-common`.** It is a
   per-device setting and a fresh install defaults to 3600.
 
@@ -118,6 +129,9 @@ mkdir -p /var/npm/lib/node_modules /var/npm/bin
   `sudo -n true`, which a cached sudo timestamp will fake.
 - quin's perlbrew environment is reproduced by provisioning, so `launch-perl`
   finds it with no setup of your own.
+- **`archer-docs:` comes from provisioning**: the cheops build clones it to
+  `/var/local/archer-docs` on every sandbox (since 2026-09-30). Only the
+  Syncthing share (1b) is yours to do.
 
 ## Candidates to push into cheops provisioning
 

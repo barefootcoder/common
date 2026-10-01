@@ -239,7 +239,7 @@ ssh -T git@github.com                           # GitHub still trusts your key
 | Device | Status | Action |
 |---|---|---|
 | Haven | Went with you | Source of truth for the recovery secrets. Once you have B2 access, restore the rest of your machines from it + B2. |
-| Quin (EC2) | Always-on, never at risk | Holds the developer repos (`proj/common`, `work/ce`, `workproj/{CE,archer-boot,cheops}`). `git pull` from quin to restore the dev environment. |
+| Quin (EC2) | Always-on, never at risk | Holds the developer repos (`proj/common`, `work/ce`, `workproj/{CE,archer-boot,archer-docs,cheops}`). `git pull` from quin to restore the dev environment. |
 | Phone | With you | Use as hotspot if home internet is also gone. |
 | Anything else (Avalir, Nakama, Zadash, Caemlyn-already-gone) | Presumed lost | Replace as needed; restore from B2 as above. |
 

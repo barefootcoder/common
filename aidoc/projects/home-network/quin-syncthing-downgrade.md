@@ -214,7 +214,7 @@ echo
 curl -s -H "X-API-Key: $API_KEY" http://127.0.0.1:8384/rest/system/connections \
     | python3 -m json.tool | grep -E 'connected|clientVersion'
 echo
-for f in proj-common work-ce workproj-archer-boot workproj-ce workproj-cheops; do
+for f in proj-common work-ce workproj-archer-boot workproj-archer-docs workproj-ce workproj-cheops; do
     curl -s -H "X-API-Key: $API_KEY" "http://127.0.0.1:8384/rest/db/status?folder=$f" \
         | python3 -c 'import sys,json,os
 d=json.load(sys.stdin)
